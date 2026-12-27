@@ -33,7 +33,7 @@ def store(conn) -> SqliteModelCallStore:
 def _call(**overrides) -> ModelCall:
     base = dict(
         provider="anthropic",
-        model="claude-haiku-4",
+        model="claude-haiku-5-5",
         task_class="routine",
         tokens_in=10,
         tokens_out=5,
@@ -54,7 +54,7 @@ def test_record_persists_a_row(conn, store):
     ).fetchone()
     assert row == (
         "anthropic",
-        "claude-haiku-4",
+        "claude-haiku-5-5",
         "routine",
         10,
         5,
@@ -83,6 +83,17 @@ def test_rows_survive_reopen(tmp_path):
     count = second.execute("SELECT COUNT(*) FROM model_call").fetchone()[0]
     assert count == 1
     second.close()
+
+
+def test_spent_since_sums_every_outcome_per_class_from_the_boundary_on(store):
+    # ADR-061 D2: the read the budget gate enforces from. `at` carries both
+    # shapes a UTC ISO string takes; the boundary is a bare date.
+    store.record(_call(cost_usd=9.0, at="2026-08-31T23:59:59.999999+00:00"))
+    store.record(_call(cost_usd=1.0, at="2026-09-01T00:00:00+00:00"))
+    store.record(_call(cost_usd=2.0, at="2026-09-14T00:00:00Z", outcome="error"))
+    store.record(_call(cost_usd=4.0, task_class="deep_reasoning"))
+    assert store.spent_since("2026-09-01") == {"routine": 3.0, "deep_reasoning": 4.0}
+    assert store.spent_since("2026-10-01") == {}
 
 
 def test_only_the_check_constrained_outcomes_are_accepted(conn, store):

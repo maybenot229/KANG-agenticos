@@ -31,6 +31,7 @@ from typing import Protocol
 from pydantic import BaseModel
 
 __all__ = [
+    "BudgetRefused",
     "LATENCY_TOLERANCES",
     "PRIVACY_TIERS",
     "TASK_CLASSES",
@@ -99,9 +100,17 @@ class EmbeddingResult:
 
 
 class ProviderUnavailable(Exception):
-    """The provider could not be reached or returned a server error
-    (network, 5xx) — fallback-chain-eligible (D010's own "fallback
-    chain... never a silent hang")."""
+    """The provider could not be reached, returned a server error
+    (network, 5xx), or answered with nothing usable — fallback-chain-eligible
+    (D010's own "fallback chain... never a silent hang").
+
+    `billed` (ADR-061 D5) is set when the provider charged for the attempt
+    anyway, so the ledger records what it cost: a failed call that spent
+    money must count against the budget."""
+
+    def __init__(self, message: str, billed: ModelResult | None = None) -> None:
+        super().__init__(message)
+        self.billed = billed
 
 
 class ProviderRefused(Exception):
@@ -129,6 +138,14 @@ class NoProviderAvailable(Exception):
     that propagates the last `ProviderUnavailable` instead, since a
     provider genuinely attempted and refused is a different fact than
     one never reachable to begin with."""
+
+
+class BudgetRefused(NoProviderAvailable):
+    """A provider was reachable, but the budget does not allow the call
+    (AG-008, ADR-061 D3). The message is one sentence naming the constraint
+    and where to change it (05_AGENTS §13), fit to show Kang verbatim. A
+    `NoProviderAvailable`, so every caller that already degrades without a
+    provider degrades here too."""
 
 
 class ModelProvider(Protocol):
@@ -160,6 +177,14 @@ class ModelProvider(Protocol):
         `ProviderRefused` / `StructuredOutputInvalid` — never a bare
         `Exception` (D010's typed-failure discipline applies at this
         boundary, not just the API's)."""
+        ...
+
+    def worst_case_cost_usd(self, model: str, input_text: str) -> float | None:
+        """ADR-061 D2: an upper bound on what one successful `call`/`embed`
+        of `input_text` can cost, computed without any network. 0.0 means it
+        cannot cost anything (a local provider); None means the adapter has
+        no price for `model`, which the budget gate refuses rather than
+        letting it spend uncounted."""
         ...
 
     def embed(

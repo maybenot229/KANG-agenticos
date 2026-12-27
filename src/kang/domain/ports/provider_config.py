@@ -34,10 +34,9 @@ class ProvidersConfig:
 
     `monthly_cap_usd`/`per_task_class_cap_usd_by_class` are AG-008's
     already-accepted budget hierarchy's own config fields (05_AGENTS
-    §12) — parsed and carried here so the shape is right from the
-    start, but NOT read or acted on by `Router` yet (ADR-038 D4: the
-    ledger half of AG-008 is this slice's job, threshold enforcement is
-    its own named, deferred slice)."""
+    §12), enforced by the Router's `BudgetGate` (ADR-061). A
+    `monthly_cap_usd` of None means no paid call is allowed, not that
+    spending is unlimited."""
 
     chains: dict[str, tuple[ProviderEntry, ...]] = field(default_factory=dict)
     circuit_breaker_failure_threshold: int = 3

@@ -40,6 +40,7 @@ from kang.domain.ports.conversation_store import (
     Message,
 )
 from kang.domain.ports.model_provider import (
+    BudgetRefused,
     ModelResult,
     NoProviderAvailable,
     ProviderUnavailable,
@@ -193,6 +194,14 @@ def _compose_prompt(
     )
 
 
+def _degraded(agent: AgentDefinition, reply: str) -> AgentRunResult:
+    return AgentRunResult(
+        agent_id=agent.id,
+        operation="model.call",
+        response={"reply": reply, "degraded": True},
+    )
+
+
 def run_cognitive_agent(
     agent: AgentDefinition,
     message: str,
@@ -222,10 +231,13 @@ def run_cognitive_agent(
 
     On `ProviderUnavailable`/`NoProviderAvailable`: returns the agent's
     own `degradation` text with `response["degraded"] = True` — never an
-    invented reply (AGP-8). `ProviderRefused` is NOT caught here — a
-    malformed request or bad credential is a real bug/config problem,
-    not a degradable runtime condition; it propagates to the dispatcher's
-    own top-level catch (API-006), which returns an honest `internal`
+    invented reply (AGP-8). On `BudgetRefused`: the same degraded shape,
+    but the reply is the refusal's own sentence, so Kang learns which limit
+    stopped the call (05_AGENTS §13, ADR-061 D3). `ProviderRefused` is NOT
+    caught here — a malformed request or bad credential is a real
+    bug/config problem, not a degradable runtime condition; it propagates
+    to the dispatcher's own top-level catch (API-006), which returns an
+    honest `internal`
     error envelope rather than a fabricated conversational reply."""
     if agent.kind != "cognitive":
         raise MechanicalAgentNotSupported(
@@ -256,12 +268,10 @@ def run_cognitive_agent(
     )
     try:
         result = deps.route(spec, prompt)
+    except BudgetRefused as exc:
+        return _degraded(agent, str(exc))
     except (ProviderUnavailable, NoProviderAvailable):
-        return AgentRunResult(
-            agent_id=agent.id,
-            operation="model.call",
-            response={"reply": agent.degradation, "degraded": True},
-        )
+        return _degraded(agent, agent.degradation)
     return AgentRunResult(
         agent_id=agent.id,
         operation="model.call",

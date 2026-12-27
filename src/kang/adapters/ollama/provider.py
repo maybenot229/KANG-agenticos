@@ -64,6 +64,9 @@ class OllamaProvider:
         self._base_url = base_url.rstrip("/")
         self._post = post
 
+    def worst_case_cost_usd(self, model: str, input_text: str) -> float | None:
+        return 0.0  # local: nothing is billed (ADR-061 D2)
+
     def call(
         self,
         spec: TaskSpec,

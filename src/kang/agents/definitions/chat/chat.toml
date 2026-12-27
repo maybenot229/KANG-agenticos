@@ -22,6 +22,6 @@ scopes = ["memory.read:chat-view"]
 recipe = "chat-general"
 timeout_s = 60
 retry = 0
-degradation = "Chat is unavailable right now — no model could be reached. Never a fabricated reply."
+degradation = "Chat is unavailable right now — no model gave an answer. Never a fabricated reply."
 pipelines = []
 prompt_file = "prompts/system.md"
