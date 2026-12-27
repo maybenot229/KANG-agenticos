@@ -46,6 +46,7 @@ from kang.api.operations.deadline_ops import (
     make_deadline_list_handler,
     make_deadline_sweep_handler,
 )
+from kang.api.operations.digest_ops import make_digest_get_handler
 from kang.api.operations.embedding_ops import (
     MemoryEmbedDeps,
     make_memory_embed_handler,
@@ -160,6 +161,7 @@ __all__ = [
     "make_deadline_create_handler",
     "make_deadline_list_handler",
     "make_deadline_sweep_handler",
+    "make_digest_get_handler",
     "make_explain_invocation_handler",
     "make_explain_stub_handler",
     "make_goal_achieve_handler",

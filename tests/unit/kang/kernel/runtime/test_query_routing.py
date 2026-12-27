@@ -17,9 +17,9 @@ from kang.api.errors import ApiError
 from kang.kernel.runtime.query_routing import _build_query_handlers, _dispatch_query
 
 # The exact 16 query operations ADR-036 D4 routes to the read pool —
-# every registered "query" operation except system.health (its
-# SqliteBackupService dependency needs both kang.db and events.db;
-# ReadPool opens one connection type per worker).
+# every registered "query" operation except system.health and digest.get
+# (each needs both kang.db and eventlog.db; ReadPool opens one connection
+# type per worker).
 EXPECTED_QUERY_HANDLER_NAMES = frozenset(
     {
         "registry.get",
@@ -69,7 +69,8 @@ class _FakeHandlerWiring:
 def test_build_query_handlers_covers_exactly_the_20_read_pool_operations():
     handlers = _build_query_handlers(_FakeHandlerWiring())
     assert set(handlers) == EXPECTED_QUERY_HANDLER_NAMES
-    assert "system.health" not in handlers  # the one named exception
+    # the two named exceptions
+    assert not {"system.health", "digest.get"} & set(handlers)
 
 
 def test_every_query_handler_factory_builds_a_callable_without_touching_a_real_db():

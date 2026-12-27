@@ -133,6 +133,12 @@ class EventLog(Protocol):
         delivery source (EB-007)."""
         ...
 
+    def recent_confirmed(self, after_seq: int, limit: int) -> list[StoredEvent]:
+        """The newest `limit` confirmed events after `after_seq`, newest
+        first: the bounded client resume (12_API §6, ADR-064 D1). Pending and
+        orphaned events are not facts yet, or never became one (§4)."""
+        ...
+
     def find_by_event_id(self, event_id: str) -> StoredEvent | None:
         """The event with this id, or None — the substrate the runtime
         causation-depth guard walks (EB-011.2)."""

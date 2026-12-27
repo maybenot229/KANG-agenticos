@@ -51,14 +51,6 @@ MAX_TOKENS = 16_000
 CALL_TIMEOUT_S = 60
 MAX_RETRIES = 0
 
-# The bound ADR-044 D6 rests its blocking exception on (chat's timeout_s=60,
-# retry=0). The SDK's own defaults are 600 s and two silent retries, and
-# `chat.send` holds the write-executor while it waits, so without this a hung
-# provider stops the whole Core for up to half an hour. Every caller today is
-# chat; a second one with a different timeout_s needs it carried by TaskSpec.
-CALL_TIMEOUT_S = 60
-MAX_RETRIES = 0
-
 # SDK exceptions that mean "this specific request or credential is the
 # problem" — never retried, never advances the Router's fallback chain
 # (ADR-039 D3: trying a different provider doesn't fix a malformed

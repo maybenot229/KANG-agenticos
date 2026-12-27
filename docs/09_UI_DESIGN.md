@@ -71,6 +71,8 @@ The Dashboard is the hub and the home. It MUST answer, in one glance, in this or
 3. **What changed?** — since last visit: completed/new items digest, overnight agent activity summary (one line + link to §12).
 4. **What opportunities exist?** — filtered digest (competitions found, relevant findings), batched.
 
+**Dated note (2026-12-27, ADR-064).** Zone 3 is built over `digest.get`. "Since last visit" means since Kang last pressed "Mark as seen"; opening the Dashboard does not count as having read it.
+
 Contracts:
 
 - The four questions are four fixed zones. Zones MUST keep stable positions (UI-P5). Within zones, content is data-driven; the zones themselves are constitutional.
