@@ -4,7 +4,7 @@
 **Version:** 0.1
 **Author:** Kang, with Claude (Founding Architect)
 **Status:** Normative — every screen, present and future, MUST conform; changes require an ADR
-**Last updated:** 2026-07-11
+**Last updated:** 2026-12-27 (dated note at §5 — the first Chat screen)
 **Upstream (binding):** `00_VISION.md`, `01_PRINCIPLES.md` (esp. U1–U7), `02_PRODUCT_REQUIREMENTS.md` (§10.12, §11), `04_ARCHITECTURE.md` (D002), `05_AGENTS.md` (§13), `06_MEMORY.md`, `07_DATABASE.md`, `08_PLUGIN_SYSTEM.md`
 **Downstream:** `12_API.md` (the UI is a pure client of it), `03_ROADMAP.md`
 
@@ -87,6 +87,7 @@ Contracts:
 Three surfaces, strictly distinguished:
 
 1. **Chat (domain).** Conversational access to everything (PRD §10.13). Contracts: the current context (today's plan, active entity) is visible as removable chips — Kang always sees what KANG sees; memory-derived claims render with citation affordances (§11); uncertainty markers (`A3`) are rendered distinctly, never buried in prose; streaming output MUST be cancellable at any moment (AG-007); consequential proposals inside chat MUST break out into the §7 dialog — chat text itself can never confirm anything (05_AGENTS §15: out-of-band approvals).
+   **Dated note (2026-12-27).** The first Chat screen is `ui/src/domains/ChatScreen.tsx`, over `chat.send`. Built: chips for today's plan and the active projects, each sent exactly as shown; the degraded marker; typed refusals and failures; a why-affordance on every reply received during the visit. Opening Chat resumes the most recent conversation, because the screen holds no copy of its own (UI-P1). Not met yet, each for want of something outside the screen: *cancellation* (`chat.send` blocks and does not stream, ADR-044 D6); *distinct uncertainty markers* (the chat prompt defines no marker to render); *citation affordances* (`[MEM:id]` shows as text until §6's record view exists); *a why-affordance on replies from earlier visits* (no stored link joins a message to its invocation); an *active entity* chip (no entity is open while Chat is on screen).
 2. **Task cards.** Async agent work (user-initiated async, pipelines) renders as cards in the status strip + a Tasks view: name, phase, elapsed, cancel affordance, outcome badge (`ok | degraded | failed | denied | cancelled` — the invocation outcomes, 07_DATABASE). A finished card links to its `kang explain` view (§11). Cards MUST NOT toast on success (silence is the default, §9).
 3. **Inline agent output.** Where agent products belong to an entity (evaluation brief on a competition, critique on a project), they render *in that entity's detail*, attributed ("Competition Strategist · yesterday 02:01 · why?"), never as disembodied chat bubbles.
 

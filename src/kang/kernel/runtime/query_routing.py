@@ -15,18 +15,18 @@ three-phase split, the per-call query-handler-construction finding),
 write-executor and read pool, never redefines them).
 
 `composition.py`'s `_build_core_locked` calls `_build_query_handlers`
-and `serve` calls `_dispatch_query` exactly as they called their own
-private functions before the split — the public seam (`build_core`,
-`serve`) is unchanged, per ADR-023's own precedent.
+and `serve` builds its dispatch with `_make_dispatch` (ADR-063),
+so which executor an operation runs on is decided in one place.
 """
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 
 from kang.adapters.sqlite.candidate_queue_store import SqliteCandidateQueueStore
 from kang.adapters.sqlite.competition_store import SqliteCompetitionStore
-from kang.adapters.sqlite.connection_pool import ReadPool, WriteExecutor
+from kang.adapters.sqlite.connection_pool import ModelLane, ReadPool, WriteExecutor
 from kang.adapters.sqlite.conversation_store import SqliteConversationStore
 from kang.adapters.sqlite.deadline_store import SqliteDeadlineStore
 from kang.adapters.sqlite.goal_store import SqliteGoalStore
@@ -59,7 +59,7 @@ from kang.api.operations import (
 if TYPE_CHECKING:  # avoids a runtime cycle with composition.py (ADR-037)
     from kang.kernel.runtime.composition import Core, _HandlerWiring
 
-__all__ = ["_build_query_handlers", "_dispatch_query"]
+__all__ = ["_build_query_handlers", "_dispatch_query", "_make_dispatch"]
 
 
 def _build_query_handlers(w: "_HandlerWiring") -> dict:
@@ -132,6 +132,34 @@ def _build_query_project_cluster_handlers(w: "_HandlerWiring") -> dict:
             SqliteGoalStore(conn, w.clock)
         ),
     }
+
+
+# ADR-063: commands that wait on a paid model call. `memory.search` and the
+# embedding job also call a model, but a local one, and stay on the writer
+# (ADR-056 D7).
+MODEL_LANE_OPERATIONS = frozenset({"chat.send"})
+
+
+def _make_dispatch(
+    core: "Core",
+    write_executor: WriteExecutor,
+    read_pool: ReadPool,
+    model_lane: ModelLane,
+) -> Callable[[ApiRequest], Awaitable[dict]]:
+    """Where each operation runs: queries in three hops (below), a command
+    that waits on a model in the model lane, every other command as one
+    write-executor submission (ADR-036 D4)."""
+
+    async def dispatch(request: ApiRequest) -> dict:
+        if request.operation in core.dispatcher.query_handler_names:
+            return await _dispatch_query(core, request, write_executor, read_pool)
+        if request.operation in MODEL_LANE_OPERATIONS:
+            return await model_lane.submit(lambda: core.dispatcher.dispatch(request))
+        return await write_executor.submit(
+            lambda core: core.dispatcher.dispatch(request)
+        )
+
+    return dispatch
 
 
 async def _dispatch_query(

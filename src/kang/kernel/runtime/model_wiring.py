@@ -28,6 +28,11 @@ from kang.adapters.config.agent_definitions_loader import discover_agent_definit
 from kang.adapters.config.providers_loader import ProvidersLoadError, load_providers
 from kang.adapters.ollama.provider import OllamaProvider
 from kang.adapters.os_windows.credentials import KeyringCredentialStore
+from kang.adapters.sqlite.connection_pool import (
+    RunOnWriter,
+    bind_to_writer,
+    run_inline,
+)
 from kang.adapters.sqlite.model_call_store import SqliteModelCallStore
 from kang.agents.runtime.executor import (
     ChatTurnDeps,
@@ -60,7 +65,9 @@ __all__ = [
 ChatRun = Callable[[str, list[str], str | None, str], dict]
 
 
-def build_router(kang_home: Path, kang, clock) -> Router:
+def build_router(
+    kang_home: Path, kang, clock, run_on_writer: RunOnWriter = run_inline
+) -> Router:
     """ADR-044: the first real wiring of the Model Router into a running
     `Core`. Fail-OPEN, not fail-closed — deliberately the opposite of
     `build_agent_registry`'s own posture (below):
@@ -83,7 +90,9 @@ def build_router(kang_home: Path, kang, clock) -> Router:
         # ADR-055 D2: embedding only; constructing it touches no network.
         "ollama": OllamaProvider(),
     }
-    return Router(config, providers, SqliteModelCallStore(kang), clock)
+    # ADR-063: the chat path calls the Router from the model lane.
+    calls = bind_to_writer(SqliteModelCallStore(kang), run_on_writer)
+    return Router(config, providers, calls, clock)
 
 
 def build_agent_registry(definitions_dir: Path) -> AgentRegistry:
@@ -115,6 +124,8 @@ class ChatWiringDeps:
     # ADR-058 D7: the kernel Context Assembler and where its manifest lands.
     assembler: ContextAssembler
     invocations: InvocationStore
+    # ADR-063: how this turn's stores are reached from the model lane.
+    run_on_writer: RunOnWriter = run_inline
 
 
 def make_chat_run(wiring: ChatWiringDeps) -> ChatRun:
@@ -134,25 +145,25 @@ def make_chat_run(wiring: ChatWiringDeps) -> ChatRun:
         cognitive=CognitiveExecutorDeps(
             route=wiring.router.route,
             read_prompt=read_prompt,
-            sessions=wiring.sessions,
+            sessions=bind_to_writer(wiring.sessions, wiring.run_on_writer),
             new_id=wiring.new_id,
             clock=wiring.clock,
         ),
-        conversations=wiring.conversations,
+        conversations=bind_to_writer(wiring.conversations, wiring.run_on_writer),
     )
 
     def assembling(agent, correlation_id: str):
         if agent.recipe is None:
             return None
 
-        def assemble(message: str) -> str:
+        def on_writer(message: str) -> str:
             assembly = wiring.assembler.assemble(
                 AssemblyRequest(agent.id, agent.recipe, message, correlation_id)
             )
             wiring.invocations.attach_manifest(correlation_id, assembly.manifest)
             return assembly.context
 
-        return assemble
+        return lambda message: wiring.run_on_writer(lambda: on_writer(message))
 
     def chat_run(
         message: str,
