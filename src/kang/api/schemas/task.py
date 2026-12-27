@@ -24,6 +24,9 @@ transition, publish under the domain's own principal, commit via the
 store's existing optimistic-concurrency `update()`).
 
 `TaskDeferRequest`/`TaskDeferResponse`: the second transition (ADR-059).
+
+`TaskUpdateRequest`/`TaskListRequest` and their responses: editing a task and
+finding one to edit (ADR-060).
 """
 
 from __future__ import annotations
@@ -33,6 +36,8 @@ from datetime import date
 from pydantic import BaseModel, field_validator
 
 __all__ = [
+    "DEFAULT_LIMIT",
+    "MAX_LIMIT",
     "TaskCompleteRequest",
     "TaskCompleteResponse",
     "TaskCreateRequest",
@@ -41,7 +46,16 @@ __all__ = [
     "TaskDeferResponse",
     "TaskGetRequest",
     "TaskGetResponse",
+    "TaskListItem",
+    "TaskListRequest",
+    "TaskListResponse",
+    "TaskUpdateRequest",
+    "TaskUpdateResponse",
 ]
+
+# 12_API §15's standing page sizes.
+DEFAULT_LIMIT = 50
+MAX_LIMIT = 500
 
 
 class TaskCreateRequest(BaseModel):
@@ -139,3 +153,58 @@ class TaskDeferResponse(BaseModel):
     task_id: str
     revision: int
     deferred_until: str
+
+
+class TaskUpdateRequest(BaseModel):
+    """`task.update` params (operations.py::make_task_update_handler).
+    A field left out keeps its value; an explicit null clears `due` or
+    `notes`. `title` and `priority` cannot be null, which the domain checks
+    (`update_task`), as it does the title, priority and date rules.
+    `expected_revision` is the revision the edit was made from: a stale one
+    is refused with `conflict` (12_API §4), as `memory.update` does."""
+
+    id: str
+    expected_revision: int
+    title: str | None = None
+    priority: int | None = None
+    due: str | None = None
+    notes: str | None = None
+
+
+class TaskUpdateResponse(BaseModel):
+    """`task.update` result (operations.py::make_task_update_handler)."""
+
+    task_id: str
+    revision: int
+
+
+class TaskListRequest(BaseModel):
+    """`task.list` params (operations.py::make_task_list_handler). `cursor`
+    is a previous page's `next_cursor`, opaque to clients (API-008). `limit`
+    is clamped to 1..500."""
+
+    limit: int | None = None
+    cursor: str | None = None
+
+
+class TaskListItem(BaseModel):
+    """One unfinished task, with every field an edit can change. On a
+    `deferred` task `plan_date` is the day it returns (ADR-059 D1)."""
+
+    id: str
+    title: str
+    status: str
+    priority: int
+    due: str | None
+    notes: str | None
+    plan_date: str | None
+    updated_at: str
+    revision: int
+
+
+class TaskListResponse(BaseModel):
+    """`task.list` result, last changed first. `next_cursor` is null on the
+    last page, so a client always knows whether it has seen every task."""
+
+    tasks: list[TaskListItem]
+    next_cursor: str | None

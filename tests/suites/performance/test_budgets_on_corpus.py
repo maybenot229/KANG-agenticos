@@ -142,6 +142,8 @@ def test_p0_reads_via_the_real_stores_are_within_budget(conn):
     for name, fn in (
         ("TaskStore.plannable", lambda: tasks.plannable(day)),
         ("DeadlineStore.active", deadlines.active),
+        # the largest page task.list can ask for (ADR-060 D3)
+        ("TaskStore.list_unfinished", lambda: tasks.list_unfinished(501)),
     ):
         assert measure(name, BUDGET_P0_VIEWS_S, fn) < BUDGET_P0_VIEWS_S
 

@@ -7,6 +7,7 @@ priority bounds); 17 §6.1 (algorithms live in domain services, never agents).
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import date
 
@@ -14,6 +15,7 @@ from kang.domain.ports.clock import Clock
 from kang.domain.ports.task_store import TASK_STATUSES, Task
 
 __all__ = [
+    "EDITABLE_FIELDS",
     "TaskDraft",
     "TaskValidationError",
     "complete_task",
@@ -21,7 +23,12 @@ __all__ = [
     "defer_task",
     "plan_task",
     "task_event_payload",
+    "update_task",
 ]
+
+# What Kang may change by editing (ADR-060 D1). Status is absent on purpose:
+# it moves only through a transition (complete, defer), never through an edit.
+EDITABLE_FIELDS = ("title", "priority", "due", "notes")
 
 
 class TaskValidationError(Exception):
@@ -42,11 +49,11 @@ class TaskDraft:
 
 
 def _validate(draft: TaskDraft) -> None:
-    if not draft.title.strip():
+    if not isinstance(draft.title, str) or not draft.title.strip():
         raise TaskValidationError("title must be non-empty")
     if draft.status not in TASK_STATUSES:
         raise TaskValidationError(f"status must be one of {TASK_STATUSES}")
-    if not 1 <= draft.priority <= 5:
+    if not isinstance(draft.priority, int) or not 1 <= draft.priority <= 5:
         raise TaskValidationError("priority must be between 1 and 5")
 
 
@@ -100,6 +107,37 @@ def defer_task(task: Task, until: date, today: date, clock: Clock) -> Task:
     return replace(
         task, status="deferred", plan_date=until.isoformat(), updated_at=clock.now()
     )
+
+
+def update_task(task: Task, changes: Mapping[str, object], clock: Clock) -> Task:
+    """Return the task with `changes` applied (ADR-060 D1). A field that is
+    absent keeps its value; `due` and `notes` accept None, which clears them.
+
+    `due` is stored as `YYYY-MM-DD` whatever ISO form it arrives in, because
+    the Planner ranks due dates as text. A deferred task stays deferred and
+    keeps its return day; a finished task is a record and is not editable."""
+    if task.status in ("done", "dropped"):
+        raise TaskValidationError(f"task {task.id} is {task.status}, not editable")
+    unknown = sorted(set(changes) - set(EDITABLE_FIELDS))
+    if unknown:
+        raise TaskValidationError(f"not editable: {', '.join(unknown)}")
+    if not changes:
+        raise TaskValidationError(
+            f"nothing to change: give one of {', '.join(EDITABLE_FIELDS)}"
+        )
+    fields = dict(changes)
+    if fields.get("due") is not None:
+        fields["due"] = _iso_day(fields["due"])
+    updated = replace(task, **fields, updated_at=clock.now())
+    _validate(TaskDraft(title=updated.title, priority=updated.priority))
+    return updated
+
+
+def _iso_day(value: object) -> str:
+    try:
+        return date.fromisoformat(value).isoformat()
+    except (TypeError, ValueError) as exc:
+        raise TaskValidationError(f"due must be an ISO date, got {value!r}") from exc
 
 
 def plan_task(task: Task, plan_date: str) -> Task:

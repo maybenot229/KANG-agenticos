@@ -44,6 +44,8 @@ EXPECTED_QUERY_HANDLER_NAMES = frozenset(
         "message.list",
         # ADR-051 D3: the approval queue (first_party_only, read pool).
         "candidate.list",
+        # ADR-060: unfinished tasks, to find one to edit.
+        "task.list",
     }
 )
 
@@ -64,7 +66,7 @@ class _FakeHandlerWiring:
             self.wiring = _FakeBusWiring()
 
 
-def test_build_query_handlers_covers_exactly_the_19_read_pool_operations():
+def test_build_query_handlers_covers_exactly_the_20_read_pool_operations():
     handlers = _build_query_handlers(_FakeHandlerWiring())
     assert set(handlers) == EXPECTED_QUERY_HANDLER_NAMES
     assert "system.health" not in handlers  # the one named exception
