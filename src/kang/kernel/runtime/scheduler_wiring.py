@@ -26,13 +26,16 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from kang.adapters.config.backup_config import load_external_backup_marker
 from kang.adapters.config.planner_config import (
     PlannerConfigError,
     load_planner_triggers,
 )
 from kang.adapters.scheduler import CRON_PREFIX, parse_cron
+from kang.adapters.sqlite.backup_service import SqliteBackupService
 from kang.agents.runtime.executor import ExecutorDeps, run_mechanical_agent
 from kang.api.dispatch import ApiRequest, Dispatcher
 from kang.domain.ports.scheduler import Job
@@ -57,6 +60,7 @@ __all__ = [
     "SCHEDULER_PRINCIPAL",
     "TICK_INTERVAL_S",
     "_SchedulerWiring",
+    "_build_backup_service",
     "_make_job_runner",
     "_make_schedule_parser",
     "_tick_forever",
@@ -443,6 +447,30 @@ def _register_planning_jobs(job_store, triggers, clock) -> None:
             catch_up="run_once_latest",
             created_at=clock.now(),
         )
+    )
+
+
+def _build_backup_service(kang, events, kang_home: Path, clock) -> SqliteBackupService:
+    """ADR-031: both connections injected, never opened here — DB-001
+    keeps the write connection thread-confined, and a snapshot must not
+    smuggle in a second one. ADR-034: the marker path is resolved once
+    here, tolerant of an absent or malformed `[backup]` section (never
+    raises) — deliberately NOT gated behind `kang.toml` loading
+    successfully overall, since this key is independently optional
+    within an otherwise-valid file (see `backup_config.py`'s own
+    docstring for why this differs from `load_planner_triggers`).
+    Extracted from `_build_core_locked` purely to keep that function
+    under the size lint's line limit (11 §4) — not a domain concept of
+    its own; moved here from `composition.py`, beside the backup jobs, when
+    ADR-063 pushed that file past its limit."""
+    return SqliteBackupService(
+        kang,
+        events,
+        kang_home,
+        clock,
+        external_backup_marker=load_external_backup_marker(
+            kang_home / "config" / "kang.toml"
+        ),
     )
 
 
