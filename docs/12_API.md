@@ -188,6 +188,7 @@ Streaming output (chat tokens, invocation progress, log tails) rides the event c
 ## 11. Planning, Agent, Plugin APIs (contract highlights)
 
 - `plan.get {date}` (P0-deterministic: MUST succeed offline/model-less), `plan.adapt {changes}`, `plan.review.submit` (evening/weekly flows), `quest.complete/defer`.
+  **Dated note (2026-12-27, ADR-059):** built as `task.complete` and `task.defer {id, until?}`; a quest is a task the Planner chose, and the task entity owns its transitions. `until` omitted means tomorrow in Kang's timezone.
 - `agent.invoke {agent, input}` / `pipeline.run {pipeline, input}` → invocation resources; admission, permissions, budgets all downstream (the API adds nothing and removes nothing from 05_AGENTS semantics).
 - `job.list/get`, `job.enable/disable` (consequential for core jobs), `job.run_now {job}` (respects windows unless Kang overrides — override is itself the confirmation).
 - Plugin lifecycle: `plugin.validate/install/grant/enable/disable/remove` mapping 1:1 to the 08_PLUGIN state machine, install/enable/remove consequential.

@@ -22,9 +22,13 @@ transition it has (`complete_task`, `domain/tasks/task_service.py`),
 mirroring `deadline.updated`'s existing `mark_alerted` pattern (fetch,
 transition, publish under the domain's own principal, commit via the
 store's existing optimistic-concurrency `update()`).
+
+`TaskDeferRequest`/`TaskDeferResponse`: the second transition (ADR-059).
 """
 
 from __future__ import annotations
+
+from datetime import date
 
 from pydantic import BaseModel, field_validator
 
@@ -33,6 +37,8 @@ __all__ = [
     "TaskCompleteResponse",
     "TaskCreateRequest",
     "TaskCreateResponse",
+    "TaskDeferRequest",
+    "TaskDeferResponse",
     "TaskGetRequest",
     "TaskGetResponse",
 ]
@@ -108,3 +114,28 @@ class TaskCompleteResponse(BaseModel):
     task_id: str
     revision: int
     completed_at: str
+
+
+class TaskDeferRequest(BaseModel):
+    """`task.defer` params (operations.py::make_task_defer_handler).
+    `until` is the day the task comes back, an ISO date; omitted means
+    tomorrow. That it lies after today is the domain's rule (`defer_task`),
+    not this schema's: a schema has no clock."""
+
+    id: str
+    until: str | None = None
+
+    @field_validator("until")
+    @classmethod
+    def _until_is_an_iso_date(cls, value: str | None) -> str | None:
+        if value is not None:
+            date.fromisoformat(value)  # ValueError -> invalid_request
+        return value
+
+
+class TaskDeferResponse(BaseModel):
+    """`task.defer` result (operations.py::make_task_defer_handler)."""
+
+    task_id: str
+    revision: int
+    deferred_until: str

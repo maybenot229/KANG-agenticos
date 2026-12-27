@@ -135,9 +135,12 @@ def test_recursive_link_query_at_depth_2_is_within_budget(conn):
 def test_p0_reads_via_the_real_stores_are_within_budget(conn):
     tasks = SqliteTaskStore(conn, FakeClock())
     deadlines = SqliteDeadlineStore(conn, FakeClock())
-    assert tasks.plannable() and deadlines.active()
+    # the deferred branch (ADR-059 D3) is outside idx_task_plan, so this is a
+    # table scan; the corpus's deferred rows carry no return day
+    day = "2099-01-01"
+    assert tasks.plannable(day) and deadlines.active()
     for name, fn in (
-        ("TaskStore.plannable", tasks.plannable),
+        ("TaskStore.plannable", lambda: tasks.plannable(day)),
         ("DeadlineStore.active", deadlines.active),
     ):
         assert measure(name, BUDGET_P0_VIEWS_S, fn) < BUDGET_P0_VIEWS_S

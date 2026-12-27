@@ -91,6 +91,7 @@ from kang.api.operations import (
     make_system_health_handler,
     make_task_complete_handler,
     make_task_create_handler,
+    make_task_defer_handler,
 )
 from kang.api.operations.memory_ops import make_memory_handlers
 from kang.api.registry import OPERATIONS
@@ -130,6 +131,7 @@ from kang.kernel.runtime.scheduler_wiring import (
     _SchedulerWiring,
     _tick_forever,
     _wire_scheduler,
+    make_planning_day,
 )
 from kang.kernel.runtime.sleeper import RealSleeper
 from kang.kernel.runtime.supervised_task import create_supervised_task
@@ -262,6 +264,7 @@ class _HandlerWiring:
     clock: object
     new_id: object
     device_id: str
+    today: object  # ADR-059 D4: Kang's local day
     stores: _Stores  # ADR-053: nested, not flattened (11 §4's size lint)
     wiring: _BusWiring  # ADR-053: same reasoning, same fix
     backups: object
@@ -279,13 +282,11 @@ def _build_handlers(w: _HandlerWiring) -> dict:
     module doesn't route to the read pool — the registry is the contract,
     this is its wiring. Every *other* query operation's wiring lives in
     `query_routing._build_query_handlers` instead (ADR-036 D4, resumed)."""
+    task = (w.wiring.bus, w.stores.task_store, w.clock, w.new_id, w.device_id)
     return {
-        "task.create": make_task_create_handler(
-            w.wiring.bus, w.stores.task_store, w.clock, w.new_id, w.device_id
-        ),
-        "task.complete": make_task_complete_handler(
-            w.wiring.bus, w.stores.task_store, w.clock, w.new_id, w.device_id
-        ),
+        "task.create": make_task_create_handler(*task),
+        "task.complete": make_task_complete_handler(*task),
+        "task.defer": make_task_defer_handler(*task, w.today),
         "deadline.create": make_deadline_create_handler(
             w.wiring.bus, w.stores.deadline_store, w.clock, w.new_id, w.device_id
         ),
@@ -305,6 +306,7 @@ def _build_handlers(w: _HandlerWiring) -> dict:
                 clock=w.clock,
                 new_id=w.new_id,
                 device_id=w.device_id,
+                today=w.today,
             )
         ),
         "system.health": make_system_health_handler(
@@ -603,6 +605,7 @@ def _build_core_locked(
         clock=m.clock,
         new_id=m.new_id,
         device_id=device_id,
+        today=make_planning_day(kang_home, m.clock),
         stores=m.stores,
         wiring=m.wiring,
         backups=m.backup_service,

@@ -7,6 +7,9 @@ Subclasses provide a ``store`` fixture wired to a ``clock`` (FakeClock).
 
 from __future__ import annotations
 
+from dataclasses import replace
+from datetime import timedelta
+
 import pytest
 
 from kang.adapters.fakes.clock import FakeClock
@@ -15,7 +18,7 @@ from kang.domain.ports.task_store import (
     Task,
     TaskNotFoundError,
 )
-from kang.domain.tasks import TaskDraft, complete_task, create_task
+from kang.domain.tasks import TaskDraft, complete_task, create_task, defer_task
 
 DEVICE = "device-test"
 
@@ -82,3 +85,29 @@ class TaskStoreContract:
     def test_delete_unknown_id_raises_not_found(self, store, clock):
         with pytest.raises(TaskNotFoundError):
             store.delete("task-none", deleted_by="kang")
+
+    def test_plannable_returns_a_deferred_task_only_from_its_return_day(
+        self, store, clock
+    ):
+        """ADR-059 D3: hidden until the day, there on it, still there after."""
+        today = clock.now().date()
+        until = today + timedelta(days=3)
+        store.create(self._new_task(clock, "task-open"))
+        away = self._new_task(clock, "task-away")
+        store.create(away)
+        store.update(defer_task(away, until, today, clock))
+
+        def ids(day):
+            return [t.id for t in store.plannable(day.isoformat())]
+
+        assert ids(until - timedelta(days=1)) == ["task-open"]
+        assert ids(until) == ["task-away", "task-open"]
+        assert ids(until + timedelta(days=5)) == ["task-away", "task-open"]
+
+    def test_plannable_excludes_finished_and_dateless_deferred_tasks(
+        self, store, clock
+    ):
+        for status in ("done", "dropped", "deferred"):
+            task = replace(self._new_task(clock, f"task-{status}"), status=status)
+            store.create(task)
+        assert store.plannable("2099-01-01") == []

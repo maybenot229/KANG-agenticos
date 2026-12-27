@@ -44,7 +44,7 @@ class Task:
     project_id: str | None = None
     notes: str | None = None
     due: str | None = None
-    plan_date: str | None = None
+    plan_date: str | None = None  # deferred: the return day (ADR-059 D1)
     estimate_min: int | None = None
     actual_min: int | None = None
     completed_at: datetime | None = None
@@ -81,11 +81,13 @@ class TaskStore(Protocol):
         updated_at stamped). Raises RevisionConflictError on staleness."""
         ...
 
-    def plannable(self) -> list[Task]:
-        """Every task the Planner may schedule — status `open` or
-        `scheduled` (07 Part VI's `v_today_tasks` read shape, served by
-        `idx_task_plan`). `done`/`dropped` are finished and `deferred` is
-        Kang's explicit "not now", which the Planner does not overrule (P6).
+    def plannable(self, plan_date: str) -> list[Task]:
+        """Every task the Planner may schedule on `plan_date` (ISO date) —
+        status `open` or `scheduled` (07 Part VI's `v_today_tasks` read
+        shape), plus `deferred` tasks whose return day (`plan_date` on the
+        row) has come (ADR-059 D3). `done`/`dropped` are finished, and a
+        deferral that has not run out is Kang's explicit "not now", which
+        the Planner does not overrule (P6).
 
         Deterministic total order `(priority, due, id)` so the plan's input
         is stable regardless of insertion order (13 §2.6). The Planner

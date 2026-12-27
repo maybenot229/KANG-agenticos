@@ -10,6 +10,8 @@ from kang.domain.tasks.task_service import (
     TaskValidationError,
     complete_task,
     create_task,
+    defer_task,
+    plan_task,
     task_event_payload,
 )
 
@@ -18,5 +20,7 @@ __all__ = [
     "TaskValidationError",
     "complete_task",
     "create_task",
+    "defer_task",
+    "plan_task",
     "task_event_payload",
 ]

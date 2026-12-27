@@ -8,6 +8,7 @@ priority bounds); 17 §6.1 (algorithms live in domain services, never agents).
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from datetime import date
 
 from kang.domain.ports.clock import Clock
 from kang.domain.ports.task_store import TASK_STATUSES, Task
@@ -17,6 +18,8 @@ __all__ = [
     "TaskValidationError",
     "complete_task",
     "create_task",
+    "defer_task",
+    "plan_task",
     "task_event_payload",
 ]
 
@@ -79,6 +82,32 @@ def complete_task(task: Task, clock: Clock) -> Task:
         raise TaskValidationError(f"task {task.id} is already done")
     now = clock.now()
     return replace(task, status="done", completed_at=now, updated_at=now)
+
+
+def defer_task(task: Task, until: date, today: date, clock: Clock) -> Task:
+    """Return the task set aside until `until`, the day it comes back
+    (ADR-059 D1/D2): `status="deferred"`, `plan_date=until`.
+
+    The return day is not optional here. A deferral without one would be a
+    task nothing ever shows again. Deferring an already-deferred task moves
+    its return day; a finished task cannot be deferred."""
+    if task.status in ("done", "dropped"):
+        raise TaskValidationError(f"task {task.id} is {task.status}, not deferrable")
+    if until <= today:
+        raise TaskValidationError(
+            f"until must be after today ({today.isoformat()}), got {until.isoformat()}"
+        )
+    return replace(
+        task, status="deferred", plan_date=until.isoformat(), updated_at=clock.now()
+    )
+
+
+def plan_task(task: Task, plan_date: str) -> Task:
+    """Return the task placed in the plan for `plan_date`. A deferred task
+    whose return day has come is `open` again (ADR-059 D3); any other status
+    is kept."""
+    status = "open" if task.status == "deferred" else task.status
+    return replace(task, status=status, plan_date=plan_date)
 
 
 def task_event_payload(task: Task) -> dict:

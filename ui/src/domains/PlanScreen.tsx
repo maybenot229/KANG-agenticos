@@ -189,7 +189,7 @@ export default function PlanScreen({
 
       <p className="plan__summary">
         {plan.estimated_minutes} min estimated
-        {plan.deferred_count > 0 ? ` · ${plan.deferred_count} deferred` : ""}
+        {plan.deferred_count > 0 ? ` · ${plan.deferred_count} didn't fit today` : ""}
         {plan.calendar_event_ids.length > 0
           ? ` · ${plan.calendar_event_ids.length} calendar event(s) factored in`
           : ""}
