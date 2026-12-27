@@ -8,6 +8,7 @@ state, non-recovery-grade — its durable effect rides task.updated).
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from datetime import date
 from typing import Any, Callable
 
 from kang.api.dispatch import Handler, HandlerContext
@@ -18,7 +19,7 @@ from kang.domain.ports.clock import Clock
 from kang.domain.ports.deadline_store import DeadlineStore
 from kang.domain.ports.eventlog import EventEnvelope
 from kang.domain.ports.task_store import TaskStore
-from kang.domain.tasks import task_event_payload
+from kang.domain.tasks import plan_task, task_event_payload
 from kang.kernel.bus.bus import EventBus
 
 __all__ = ["PLANNER_PRINCIPAL", "PlannerDeps", "make_plan_generate_handler"]
@@ -37,6 +38,7 @@ class PlannerDeps:
     clock: Clock
     new_id: Callable[[], str]
     device_id: str
+    today: Callable[[], date]  # Kang's local day, not the UTC one (ADR-059 D4)
 
 
 def _stamp_quests(deps: PlannerDeps, plan, correlation_id: str) -> list[str]:
@@ -51,9 +53,9 @@ def _stamp_quests(deps: PlannerDeps, plan, correlation_id: str) -> list[str]:
     """
     stamped: list[str] = []
     for quest in plan.quests:
-        if quest.plan_date == plan.plan_date:
+        updated = plan_task(quest, plan.plan_date)
+        if updated == quest:
             continue  # idempotent: re-running a slot re-stamps nothing
-        updated = replace(quest, plan_date=plan.plan_date)
         deps.bus.publish(
             EventEnvelope(
                 event_id=deps.new_id(),
@@ -83,11 +85,11 @@ def make_plan_generate_handler(deps: PlannerDeps) -> Handler:
     """
 
     def handler(context: HandlerContext, params: dict[str, Any]) -> dict[str, Any]:
-        plan_date = params.get("plan_date") or deps.clock.now().date().isoformat()
+        plan_date = params.get("plan_date") or deps.today().isoformat()
         plan = build_plan(
             PlanInputs(
                 plan_date=plan_date,
-                tasks=tuple(deps.tasks.plannable()),
+                tasks=tuple(deps.tasks.plannable(plan_date)),
                 deadlines=tuple(deps.deadlines.active()),
                 calendar=tuple(deps.calendar.events_on(plan_date)),
             )

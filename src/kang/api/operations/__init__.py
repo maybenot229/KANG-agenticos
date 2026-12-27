@@ -117,9 +117,13 @@ from kang.api.operations.system_ops import (
 )
 from kang.api.operations.task_ops import (
     TASKS_PRINCIPAL,
+    make_task_command_handlers,
     make_task_complete_handler,
     make_task_create_handler,
+    make_task_defer_handler,
     make_task_get_handler,
+    make_task_list_handler,
+    make_task_update_handler,
 )
 
 __all__ = [
@@ -186,8 +190,12 @@ __all__ = [
     "make_project_list_handler",
     "make_registry_get_handler",
     "make_system_health_handler",
+    "make_task_command_handlers",
     "make_task_complete_handler",
     "make_task_create_handler",
+    "make_task_defer_handler",
     "make_task_get_handler",
+    "make_task_list_handler",
+    "make_task_update_handler",
     "require_confirmation",
 ]

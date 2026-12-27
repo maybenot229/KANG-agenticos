@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { callOperation, newIdempotencyKey, ApiError } from "../api/client";
 import type { PlanGenerateResponse } from "../generated/plan";
 import type { TaskGetResponse } from "../generated/task";
+import DeferQuest from "./DeferQuest";
 import "./TodaysQuests.css";
 
 /**
@@ -26,6 +27,11 @@ import "./TodaysQuests.css";
  * deadline drops off Zone 2 once `deadline_sweep` stops re-alerting it
  * (same re-fetch-not-locally-mutate discipline every other screen here
  * already uses).
+ *
+ * "Defer" (`task.defer`, ADR-059) opens `DeferQuest` under the quest and
+ * re-fetches the same way. The summary's count is a different thing: open
+ * tasks the Planner had no room for today, which nobody deferred, so it
+ * reads "didn't fit today" although the field is named `deferred_count`.
  */
 
 interface Quest extends TaskGetResponse {}
@@ -38,6 +44,7 @@ type LoadState =
 export default function TodaysQuests() {
   const [state, setState] = useState<LoadState>({ status: "loading" });
   const [completingId, setCompletingId] = useState<string | null>(null);
+  const [deferringId, setDeferringId] = useState<string | null>(null);
 
   async function load(cancelledRef: { current: boolean }) {
     try {
@@ -112,13 +119,32 @@ export default function TodaysQuests() {
             <span className="quests__meta">
               priority {quest.priority} · {quest.status}
             </span>
+            <button
+              type="button"
+              className="quests__defer"
+              aria-expanded={deferringId === quest.id}
+              aria-label={`Defer "${quest.title}"`}
+              onClick={() =>
+                setDeferringId(deferringId === quest.id ? null : quest.id)
+              }
+            >
+              Defer
+            </button>
+            {deferringId === quest.id && (
+              <DeferQuest
+                taskId={quest.id}
+                title={quest.title}
+                onDeferred={() => load({ current: false })}
+                onClose={() => setDeferringId(null)}
+              />
+            )}
           </li>
         ))}
       </ul>
       <p className="quests__summary">
         {state.plan.estimated_minutes} min estimated
         {state.plan.deferred_count > 0
-          ? ` · ${state.plan.deferred_count} deferred`
+          ? ` · ${state.plan.deferred_count} didn't fit today`
           : ""}
       </p>
     </section>

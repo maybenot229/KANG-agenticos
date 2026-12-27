@@ -15,8 +15,10 @@ from datetime import datetime
 
 from kang.domain.ports.clock import Clock
 from kang.domain.ports.task_store import (
+    UNFINISHED_STATUSES,
     RevisionConflictError,
     Task,
+    TaskListPosition,
     TaskNotFoundError,
 )
 
@@ -163,12 +165,26 @@ class SqliteTaskStore:
             raise
         return replace(task, updated_at=now, revision=task.revision + 1)
 
-    def plannable(self) -> list[Task]:
-        # Served by idx_task_plan (07 Part VI: "Planner P0"), whose partial
-        # WHERE matches these two statuses exactly.
+    def plannable(self, plan_date: str) -> list[Task]:
+        # idx_task_plan (07 Part VI) is partial on the first two statuses, so
+        # the deferred branch is outside it (ADR-059 D3 has the measurement).
         rows = self._conn.execute(
             f"SELECT {_COLUMNS} FROM task WHERE status IN ('open', 'scheduled') "
-            "ORDER BY priority, due IS NULL, due, id"
+            "OR (status = 'deferred' AND plan_date <= ?) "
+            "ORDER BY priority, due IS NULL, due, id",
+            (plan_date,),
+        ).fetchall()
+        return [_row_to_task(row) for row in rows]
+
+    def list_unfinished(
+        self, limit: int, after: TaskListPosition | None = None
+    ) -> list[Task]:
+        below = "" if after is None else "AND (updated_at, id) < (?, ?) "
+        position = () if after is None else (after.updated_at.isoformat(), after.id)
+        rows = self._conn.execute(
+            f"SELECT {_COLUMNS} FROM task WHERE status IN (?, ?, ?) {below}"
+            "ORDER BY updated_at DESC, id DESC LIMIT ?",
+            (*UNFINISHED_STATUSES, *position, limit),
         ).fetchall()
         return [_row_to_task(row) for row in rows]
 

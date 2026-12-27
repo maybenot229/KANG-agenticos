@@ -5,6 +5,7 @@ import type { TaskGetResponse } from "../generated/task";
 import type { DeadlineListResponse } from "../generated/deadline";
 import type { GoalListResponse } from "../generated/goal";
 import GoalForm from "./GoalForm";
+import TaskList from "./TaskList";
 import "./PlanScreen.css";
 
 /**
@@ -19,6 +20,10 @@ import "./PlanScreen.css";
  * has no corresponding `calendar.get`/`calendar.list` operation in the
  * registry today, so this screen shows the count the Planner factored in
  * without fabricating titles it cannot actually fetch.
+ *
+ * Tasks (`TaskList`, ADR-060) is every unfinished task, where one can be
+ * edited. An edit can change what the Planner picks, so it re-fetches the
+ * plan.
  *
  * Goals (`goal.list`, ADR-016, added 2026-08-09) live here rather than
  * under Projects: 02_PRODUCT_REQUIREMENTS §4's own framing groups "daily
@@ -74,38 +79,35 @@ export default function PlanScreen({
   const [goalState, setGoalState] = useState<GoalLoadState>({ status: "loading" });
   const [transitioningGoalId, setTransitioningGoalId] = useState<string | null>(null);
 
-  useEffect(() => {
-    let cancelled = false;
-
-    async function load() {
-      try {
-        const plan = await callOperation<PlanGenerateResponse>(
-          "plan.generate",
-          {},
-          crypto.randomUUID(),
-        );
-        const [quests, deadlineList] = await Promise.all([
-          Promise.all(
-            plan.quest_ids.map((id) =>
-              callOperation<TaskGetResponse>("task.get", { id }),
-            ),
-          ),
-          callOperation<DeadlineListResponse>("deadline.list", {}),
-        ]);
-        const deadlines = deadlineList.deadlines.filter((d) =>
-          plan.deadline_ids.includes(d.id),
-        );
-        if (!cancelled) setState({ status: "ready", plan, quests, deadlines });
-      } catch (err) {
-        if (cancelled) return;
-        const message = err instanceof ApiError ? err.envelope.message : String(err);
-        setState({ status: "error", message });
-      }
+  async function loadPlan(cancelledRef: { current: boolean }) {
+    try {
+      const plan = await callOperation<PlanGenerateResponse>(
+        "plan.generate",
+        {},
+        crypto.randomUUID(),
+      );
+      const [quests, deadlineList] = await Promise.all([
+        Promise.all(
+          plan.quest_ids.map((id) => callOperation<TaskGetResponse>("task.get", { id })),
+        ),
+        callOperation<DeadlineListResponse>("deadline.list", {}),
+      ]);
+      const deadlines = deadlineList.deadlines.filter((d) =>
+        plan.deadline_ids.includes(d.id),
+      );
+      if (!cancelledRef.current) setState({ status: "ready", plan, quests, deadlines });
+    } catch (err) {
+      if (cancelledRef.current) return;
+      const message = err instanceof ApiError ? err.envelope.message : String(err);
+      setState({ status: "error", message });
     }
+  }
 
-    load();
+  useEffect(() => {
+    const cancelledRef = { current: false };
+    loadPlan(cancelledRef);
     return () => {
-      cancelled = true;
+      cancelledRef.current = true;
     };
   }, []);
 
@@ -189,7 +191,7 @@ export default function PlanScreen({
 
       <p className="plan__summary">
         {plan.estimated_minutes} min estimated
-        {plan.deferred_count > 0 ? ` · ${plan.deferred_count} deferred` : ""}
+        {plan.deferred_count > 0 ? ` · ${plan.deferred_count} didn't fit today` : ""}
         {plan.calendar_event_ids.length > 0
           ? ` · ${plan.calendar_event_ids.length} calendar event(s) factored in`
           : ""}
@@ -200,6 +202,9 @@ export default function PlanScreen({
           fetch them by id.
         </p>
       )}
+
+      <h3 className="plan__subheading">Tasks</h3>
+      <TaskList onChanged={() => loadPlan({ current: false })} />
 
       <h3 className="plan__subheading">
         Goals
