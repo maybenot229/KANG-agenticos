@@ -4,7 +4,7 @@
 **Version:** 0.1
 **Author:** Kang, with Claude (Founding Architect)
 **Status:** Normative — the definitive contract between the Core and every client, forever; changes require an ADR
-**Last updated:** 2026-10-07 (ADR-058: dated note at §12 — chat manifests); 2026-10-06 (ADR-056: dated note at §10 — `memory.search`); 2026-10-05 (ADR-055: dated note at §10 — `memory.embed`); 2026-09-24 (ADR-053: dated note at §10 — the record lifecycle and deletion covenant, and `memory.restore` vs. `memory.restore_from_snapshot`; ADR-052: dated note at §10 — `memory.edit_approve` may set `trust_tier`; ADR-051: dated note at §10 — which memory operations exist)
+**Last updated:** 2026-12-27 (ADR-063: API-007's exception — chat waits on the model lane); 2026-10-07 (ADR-058: dated note at §12 — chat manifests); 2026-10-06 (ADR-056: dated note at §10 — `memory.search`); 2026-10-05 (ADR-055: dated note at §10 — `memory.embed`); 2026-09-24 (ADR-053: dated note at §10 — the record lifecycle and deletion covenant, and `memory.restore` vs. `memory.restore_from_snapshot`; ADR-052: dated note at §10 — `memory.edit_approve` may set `trust_tier`; ADR-051: dated note at §10 — which memory operations exist)
 **Upstream (binding):** all prior documents; especially `04_ARCHITECTURE.md` (D002), `05_AGENTS.md`, `06_MEMORY.md`, `07_DATABASE.md`, `08_PLUGIN_SYSTEM.md`, `09_UI_DESIGN.md` (UI-P1), `10_SECURITY.md`
 **Downstream:** every frontend, CLI, plugin SDK, sidecar, and future client ever written.
 
@@ -102,7 +102,7 @@ flowchart LR
 
 **Why.** 09_UI §14's task cards (a UI label, deliberately unrenamed — ADR-029 D4), cancellability (AG-007: cancel is `invocation.cancel`, a command), crash-survivability (the state persists as `invocation` rows), and headless clients (CLI, scheduler) all require work-as-resource.
 
-**Dated exception (ADR-044, 2026-09-16):** `chat.send` blocks synchronously for one real model call, bounded by the chat agent's own `timeout_s` (60s) — no `invocation_id`, no event-channel streaming. Argued explicitly, not a silent violation: the general async invocation-resource mechanism this decision describes has never been built for *any* operation yet (every operation today, cognitive or not, already executes synchronously within one `dispatch()` call, just off the request thread via the write-executor, ADR-036); building it generically was judged separate, larger work, not something to bolt on as a side effect of chat's own first cognitive call. See `docs/adr/044-basic-chat-agent.md` D6 for the full argument.
+**Dated exception (ADR-044, 2026-09-16):** `chat.send` blocks synchronously for one real model call, bounded by the chat agent's own `timeout_s` (60s) — no `invocation_id`, no event-channel streaming. Argued explicitly, not a silent violation: the general async invocation-resource mechanism this decision describes has never been built for *any* operation yet (every operation today, cognitive or not, already executes synchronously within one `dispatch()` call, just off the request thread via the write-executor, ADR-036); building it generically was judged separate, larger work, not something to bolt on as a side effect of chat's own first cognitive call. See `docs/adr/044-basic-chat-agent.md` D6 for the full argument. **2026-12-27 (ADR-063, proposed):** the wait now happens on the model lane, so it blocks that one request and not the Core.
 
 ### API-008 — Cursor pagination only; deterministic order
 

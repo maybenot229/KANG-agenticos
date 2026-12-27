@@ -93,6 +93,8 @@ No server-side context assembly this slice. `context_chips: list[str]` arrives v
 
 **Why this is the honest scope, not a shortcut:** the general async invocation-resource mechanism API-007 describes (return now, progress later) has never been built for *any* operation in this codebase — every operation today, `deadline.sweep` included, already executes synchronously within one `dispatch()` call, just off the request's own event-loop thread via the write-executor (ADR-036). Building the real return-now/poll-later mechanism generically is separate, larger work API-007 itself anticipates as its own future need (pipelines, long research runs) — not something to bolt on as a side effect of chat's own first cognitive call, and not something Kang asked for when this session's own reduced-scope framing (his own words: "non-streaming, sync-only, no cancellation") was put to him. **This ADR's own boundary:** `chat.send` blocks, bounded by a real, already-established timeout mechanism (matching every agent's own `timeout_s`), never unboundedly. The general async mechanism stays named, explicit future work — not this ADR's job, and not silently assumed solved.
 
+**Dated note (2026-12-27, ADR-063, proposed).** `chat.send` still blocks its own request, but no longer the rest of the Core: it runs on the model lane, not the write executor.
+
 ## Consequences
 
 - **Chat becomes real and callable** — the first cognitive agent, the first real (non-fake) model call anywhere in the running system, the first time `AgentDefinition.prompt_file` is ever actually read into a call.

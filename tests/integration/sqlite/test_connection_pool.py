@@ -11,12 +11,17 @@ a pool), and a read connection refuses to write, loudly.
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 
 import pytest
 
 from kang.adapters.sqlite.connection import open_connection, open_read_only_connection
-from kang.adapters.sqlite.connection_pool import ReadPool, WriteExecutor
+from kang.adapters.sqlite.connection_pool import (
+    ReadPool,
+    WriteExecutor,
+    bind_to_writer,
+)
 
 
 @pytest.fixture
@@ -174,3 +179,40 @@ class TestReadPool:
                 await reader.stop()
 
         assert asyncio.run(scenario()) == [("committed",)]
+
+
+class _WhichThread:
+    def __init__(self, conn) -> None:
+        self._conn = conn
+
+    def name(self) -> str:
+        self._conn.execute("SELECT 1")  # raises on any thread but the owner's
+        return threading.current_thread().name
+
+
+class TestRunOnWriter:
+    """ADR-063 D2: a bound store is usable off the writer, and only the
+    writer ever touches the connection."""
+
+    def _with_bound_store(self, db_path, use):
+        async def scenario():
+            executor = WriteExecutor(lambda: _WhichThread(open_connection(db_path)))
+            store = await executor.start()
+            try:
+                return await use(executor, bind_to_writer(store, executor.run_blocking))
+            finally:
+                await executor.stop()
+
+        return asyncio.run(scenario())
+
+    def test_a_call_from_another_thread_runs_on_the_writer(self, db_path):
+        async def use(executor, bound):
+            return await asyncio.to_thread(bound.name)
+
+        assert self._with_bound_store(db_path, use).startswith("kang-write")
+
+    def test_a_call_already_on_the_writer_does_not_wait_on_itself(self, db_path):
+        async def use(executor, bound):
+            return await asyncio.wait_for(executor.submit(lambda _: bound.name()), 5)
+
+        assert self._with_bound_store(db_path, use).startswith("kang-write")
