@@ -41,6 +41,13 @@ def test_an_edit_after_creation_does_not_hide_that_the_entity_is_new():
     ) == [("new", "task", "Essay")]
 
 
+def test_a_task_renamed_after_creation_is_listed_under_its_new_title():
+    assert _changes(
+        _stored(2, "task.updated", {"id": "t1", "title": "Essay", "status": "open"}),
+        _stored(1, "task.created", {"id": "t1", "title": "Esay", "status": "open"}),
+    ) == [("new", "task", "Essay")]
+
+
 @pytest.mark.parametrize(
     ("type_", "payload"),
     [

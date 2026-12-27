@@ -28,7 +28,7 @@ Three things were open. No operation reads the event log for a client. No docume
 
 ### D2 — "Completed/new" is decided in the domain, from a closed table
 
-`domain/change_digest.py` lists an entity when it was created or saved, or when an update left it in a finished status. Everything else (edits, plan dates, alerts) is left out: Zones 1 and 2 already show those. One line per entity; the newest notable fact wins.
+`domain/change_digest.py` lists an entity when it was created or saved, or when an update left it in a finished status. Everything else (edits, plan dates, alerts) is left out: Zones 1 and 2 already show those. One line per entity; the newest notable fact wins, under the newest title, so a task renamed after it was created is listed by the name it has now.
 
 It is a root module of `domain/`, not a new area: 17 §6 ties areas to PRD capability clusters, and this reads across all of them.
 
@@ -51,7 +51,7 @@ It needs both `kang.db` and `eventlog.db`, and a read-pool worker opens only one
 ## Consequences
 
 - The Dashboard answers three of its four questions with real data. Zone 4 stays empty until something finds opportunities.
-- `digest.get` waits while another operation holds the write-executor, a chat turn included. So does every other operation today.
+- `digest.get` waits while another operation holds the write-executor. A chat turn does not hold it (ADR-063).
 - At most 500 events are read per call (12_API §15). Beyond that the response says `truncated`. There is no second page.
 - If the marked event is gone, the response says `marker_found: false` and covers what the log holds.
 - A new entity kind appears when created without further work. Its finishing statuses must be added to the table in `change_digest.py`.

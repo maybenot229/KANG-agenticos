@@ -52,7 +52,11 @@ def _change_of(kind: str, verb: str, payload: dict) -> str | None:
     return None
 
 
-def _item(envelope: EventEnvelope) -> DigestItem | None:
+def _title(payload: dict) -> str | None:
+    return payload.get("title") or payload.get("name")
+
+
+def _item(envelope: EventEnvelope, title: str | None) -> DigestItem | None:
     kind, _, verb = envelope.type.partition(".")
     change = _change_of(kind, verb, envelope.payload)
     if change is None:
@@ -61,7 +65,7 @@ def _item(envelope: EventEnvelope) -> DigestItem | None:
         change=change,
         kind=kind,
         entity_id=envelope.payload["id"],
-        title=envelope.payload.get("title") or envelope.payload.get("name"),
+        title=title,
         at=envelope.occurred_at,
     )
 
@@ -69,10 +73,16 @@ def _item(envelope: EventEnvelope) -> DigestItem | None:
 def build_digest(newest_first: Iterable[StoredEvent]) -> list[DigestItem]:
     """The new and finished items among `newest_first`, in that order, one
     per entity. The newest notable fact wins, so a task created and finished
-    in the same window reads `done` once."""
+    in the same window reads `done` once. The title is the entity's newest
+    one, which may come from a later edit that is not itself notable: Kang
+    looks for a task under the name it has now (ADR-060's edits)."""
     items: dict[tuple[str, str], DigestItem] = {}
+    titles: dict[tuple[str, str | None], str | None] = {}
     for stored in newest_first:
-        item = _item(stored.envelope)
+        envelope = stored.envelope
+        key = (envelope.type.partition(".")[0], envelope.payload.get("id"))
+        title = titles.setdefault(key, _title(envelope.payload))
+        item = _item(envelope, title)
         if item is not None:
             items.setdefault((item.kind, item.entity_id), item)
     return list(items.values())
