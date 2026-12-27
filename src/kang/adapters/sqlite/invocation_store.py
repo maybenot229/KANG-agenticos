@@ -12,7 +12,11 @@ from __future__ import annotations
 import sqlite3
 
 from kang.adapters.sqlite.transaction import writing
-from kang.domain.ports.invocation import Invocation, InvocationNotFound
+from kang.domain.ports.invocation import (
+    AgentRunCounts,
+    Invocation,
+    InvocationNotFound,
+)
 
 __all__ = ["SqliteInvocationStore"]
 
@@ -110,3 +114,12 @@ class SqliteInvocationStore:
             (limit,),
         ).fetchall()
         return [_row_to_invocation(row) for row in rows]
+
+    def agent_run_counts(self, started_after: str | None) -> AgentRunCounts:
+        # Every `started` is ISO-8601 text, so '' precedes all of them.
+        total, failed = self._conn.execute(
+            "SELECT COUNT(*), COUNT(CASE WHEN outcome = 'failed' THEN 1 END) "
+            "FROM invocation WHERE started > ? AND principal LIKE 'agent:%'",
+            (started_after or "",),
+        ).fetchone()
+        return AgentRunCounts(total=total, failed=failed)

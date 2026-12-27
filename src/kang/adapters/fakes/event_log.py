@@ -57,6 +57,10 @@ class FakeEventLog:
     def read_from(self, seq_exclusive: int) -> list[StoredEvent]:
         return [event for event in self._events if event.seq > seq_exclusive]
 
+    def recent_confirmed(self, after_seq: int, limit: int) -> list[StoredEvent]:
+        confirmed = [e for e in self.read_from(after_seq) if e.state == "confirmed"]
+        return confirmed[::-1][:limit]
+
     def find_by_event_id(self, event_id: str) -> StoredEvent | None:
         for event in self._events:
             if event.envelope.event_id == event_id:

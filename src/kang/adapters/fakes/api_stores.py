@@ -10,7 +10,11 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from kang.domain.ports.invocation import Invocation, InvocationNotFound
+from kang.domain.ports.invocation import (
+    AgentRunCounts,
+    Invocation,
+    InvocationNotFound,
+)
 from kang.domain.ports.session import Session, SessionInvalid
 
 __all__ = ["FakeIdempotencyStore", "FakeInvocationStore", "FakeSessionStore"]
@@ -43,6 +47,16 @@ class FakeInvocationStore:
             self._by_id.values(), key=lambda inv: (inv.started, inv.id), reverse=True
         )
         return ordered[:limit]
+
+    def agent_run_counts(self, started_after: str | None) -> AgentRunCounts:
+        runs = [
+            inv
+            for inv in self._by_id.values()
+            if inv.principal.startswith("agent:")
+            and inv.started > (started_after or "")
+        ]
+        failed = sum(1 for inv in runs if inv.outcome == "failed")
+        return AgentRunCounts(total=len(runs), failed=failed)
 
 
 class FakeIdempotencyStore:

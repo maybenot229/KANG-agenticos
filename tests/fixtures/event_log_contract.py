@@ -140,3 +140,17 @@ class EventLogContract:
 
     def test_last_seq_is_zero_on_an_empty_log(self, log):
         assert log.last_seq() == 0
+
+    # -- bounded client resume (12_API §6, ADR-064 D1) ----------------------
+
+    def test_recent_confirmed_is_newest_first_bounded_and_after_the_marker(self, log):
+        for index in range(4):
+            log.confirm(log.append(make_envelope(index)))
+        assert [e.seq for e in log.recent_confirmed(after_seq=1, limit=2)] == [4, 3]
+        assert [e.seq for e in log.recent_confirmed(after_seq=1, limit=9)] == [4, 3, 2]
+
+    def test_recent_confirmed_leaves_out_pending_and_orphaned_events(self, log):
+        log.confirm(log.append(make_envelope(0)))
+        log.mark_orphaned(log.append(make_envelope(1)))
+        log.append(make_envelope(2))
+        assert [e.seq for e in log.recent_confirmed(after_seq=0, limit=9)] == [1]
