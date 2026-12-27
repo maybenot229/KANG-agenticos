@@ -63,13 +63,15 @@ class _FakeMessages:
 
 
 class _FakeClient:
-    """Stands in for `anthropic.Anthropic` — captures the api_key it was
+    """Stands in for `anthropic.Anthropic` — captures what it was
     constructed with, exposes a controllable `.messages.create`."""
 
     instances: list["_FakeClient"] = []
 
-    def __init__(self, api_key: str) -> None:
+    def __init__(self, api_key: str, timeout: float, max_retries: int) -> None:
         self.api_key = api_key
+        self.timeout = timeout
+        self.max_retries = max_retries
         self.messages = _FakeMessages(_FakeClient.next_outcome)
         _FakeClient.instances.append(self)
 
@@ -108,6 +110,18 @@ def test_fetches_the_credential_by_the_declared_name_fresh_every_call(monkeypatc
     # for the duration of the call).
     assert len(_FakeClient.instances) == 2
     assert all(c.api_key == "sk-abc" for c in _FakeClient.instances)
+
+
+def test_one_call_is_bounded_and_never_retried_by_the_sdk(monkeypatch):
+    """ADR-044 D6: chat may block only because one call is bounded."""
+    _install(monkeypatch, _message("ok", 1, 1))
+    provider = AnthropicProvider(FakeCredentialStore({CREDENTIAL_NAME: "sk-abc"}))
+
+    provider.call(SPEC, "claude-haiku-4", "hello")
+
+    (client,) = _FakeClient.instances
+    assert client.timeout == 60
+    assert client.max_retries == 0
 
 
 def test_a_missing_credential_becomes_provider_unavailable(monkeypatch):
