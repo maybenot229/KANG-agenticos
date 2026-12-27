@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import base64
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from typing import Any, Callable
 
@@ -211,7 +211,12 @@ def _publish_transition(
                 principal=TASKS_PRINCIPAL,
                 correlation_id=correlation_id,
                 device_id=deps.device_id,
-                payload=task_event_payload(updated),
+                # The revision the commit will write, as the Planner's stamps
+                # do: recovery skips a payload no newer than the row (EB-003),
+                # so the old revision would lose this change after a crash.
+                payload=task_event_payload(
+                    replace(updated, revision=updated.revision + 1)
+                ),
                 recovery_grade=True,
                 entity_refs=({"kind": "task", "id": updated.id},),
             ),
