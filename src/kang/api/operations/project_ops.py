@@ -8,6 +8,7 @@ entity's first status transition).
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any, Callable
 
 from kang.api.dispatch import Handler, HandlerContext
@@ -127,7 +128,12 @@ def make_project_complete_handler(
                     principal=PROJECTS_PRINCIPAL,
                     correlation_id=context.correlation_id,
                     device_id=device_id,
-                    payload=project_event_payload(completed),
+                    # The revision the commit will write: recovery skips a
+                    # payload no newer than the row (EB-003), so the old one
+                    # would lose this change after a crash.
+                    payload=project_event_payload(
+                        replace(completed, revision=completed.revision + 1)
+                    ),
                     recovery_grade=True,
                     entity_refs=({"kind": "project", "id": completed.id},),
                 ),
