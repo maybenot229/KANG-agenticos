@@ -26,7 +26,7 @@
 - *Alternative: check in the chat handler or the executor.* Rejected: each new caller would have to remember.
 - *Alternative: rely on a spend limit set at the provider.* Rejected as the mechanism: it is outside KANG, cannot apply per task class, and surfaces as an opaque provider error. It is still a sensible second line of defense.
 
-Check-then-spend is safe without a lock because both Router callers with a user waiting, and the embedding job, run on the single write executor (ADR-056 D7).
+Check-then-spend is safe without a lock because paid calls cannot overlap: `chat.send`, the only operation that makes them, runs on the one-thread model lane (ADR-063 D3). Search and the embedding job run on the write executor (ADR-056 D7), but they call only the local model, which costs nothing.
 
 ### D2 — A call must fit under the cap at its worst-case cost
 

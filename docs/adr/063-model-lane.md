@@ -42,7 +42,7 @@ The budget gate checks spend and then allows a call. If two paid calls overlappe
 - *Alternative: several threads plus a reservation in the budget gate.* Needed only for parallel paid calls. One person typing in one chat box does not produce them.
 - *Cost:* a second chat message sent during a wait queues behind the first. The Chat screen already allows only one at a time.
 
-This replaces the reason ADR-061 D1 gives for needing no lock, "both run on the single write executor". Once both ADRs land, that sentence should point here.
+ADR-061 D1 needs no lock for this reason, and points here.
 
 ## Limits
 

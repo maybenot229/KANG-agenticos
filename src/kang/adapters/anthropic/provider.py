@@ -45,9 +45,9 @@ MAX_TOKENS = 16_000
 
 # The bound ADR-044 D6 rests its blocking exception on (chat's timeout_s=60,
 # retry=0). The SDK's own defaults are 600 s and two silent retries, and
-# `chat.send` holds the write-executor while it waits, so without this a hung
-# provider stops the whole Core for up to half an hour. Every caller today is
-# chat; a second one with a different timeout_s needs it carried by TaskSpec.
+# `chat.send` holds the one-thread model lane while it waits (ADR-063), so
+# without this a hung provider blocks chat for up to half an hour. Every caller
+# today is chat; a second one with a different timeout_s needs it carried by TaskSpec.
 CALL_TIMEOUT_S = 60
 MAX_RETRIES = 0
 

@@ -9,14 +9,20 @@ from __future__ import annotations
 
 import asyncio
 import threading
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
 
 from kang.adapters.anthropic.provider import AnthropicProvider
-from kang.adapters.sqlite.connection import open_read_only_connection
+from kang.adapters.sqlite.connection import (
+    open_connection,
+    open_read_only_connection,
+)
 from kang.adapters.sqlite.connection_pool import ModelLane, ReadPool, WriteExecutor
+from kang.adapters.sqlite.model_call_store import SqliteModelCallStore
 from kang.api.dispatch import ApiRequest
+from kang.domain.ports.model_call import ModelCall
 from kang.domain.ports.model_provider import ModelResult, ProviderRefused
 from kang.kernel.runtime.composition import build_core
 from kang.kernel.runtime.query_routing import _make_dispatch
@@ -35,6 +41,7 @@ class _BlockingModel:
         self.most_active = 0
         self.calls = 0
         self.outcome: Exception | None = None
+        self.cost_usd = 0.0
 
     def call(self, spec, model, prompt, response_schema=None) -> ModelResult:
         self.calls += 1
@@ -45,7 +52,7 @@ class _BlockingModel:
         self.active -= 1
         if self.outcome is not None:
             raise self.outcome
-        return ModelResult("a reply", None, 1, 1, 0.0, 1)
+        return ModelResult("a reply", None, 1, 1, self.cost_usd, 1)
 
 
 @pytest.fixture
@@ -95,6 +102,26 @@ def _run(home, scenario):
     return asyncio.run(main())
 
 
+def _record_spend(home: Path, cost_usd: float) -> None:
+    conn = open_connection(home / "kang.db")
+    try:
+        SqliteModelCallStore(conn).record(
+            ModelCall(
+                provider="anthropic",
+                model="claude-opus-5-6",
+                task_class="deep_reasoning",
+                tokens_in=1,
+                tokens_out=1,
+                cost_usd=cost_usd,
+                latency_ms=1,
+                outcome="ok",
+                at=datetime.now(timezone.utc).isoformat(),
+            )
+        )
+    finally:
+        conn.close()
+
+
 async def _until_called(model) -> None:
     assert await asyncio.to_thread(model.started.acquire, timeout=WAIT_S)
 
@@ -106,13 +133,16 @@ def test_commands_and_queries_finish_while_a_chat_turn_waits(tmp_path, model):
 
         captured = await send("task.create", {"title": "captured mid-chat"})
         listed = await send("conversation.list", {})
-        assert not turn.done()  # both answered while the model still had not
+        # A query served by the writer itself, not the read pool (ADR-064 D5).
+        digest = await send("digest.get", {})
+        assert not turn.done()  # all answered while the model still had not
 
         model.release.release()
-        return captured, listed, await turn
+        return captured, listed, digest, await turn
 
-    captured, listed, turn = _run(tmp_path, scenario)
+    captured, listed, digest, turn = _run(tmp_path, scenario)
     assert captured["ok"] is True
+    assert [i["title"] for i in digest["result"]["items"]] == ["captured mid-chat"]
     # Kang's own message is already recorded: a crash now would keep it.
     assert listed["result"]["conversations"][0]["message_count"] == 1
     assert turn["result"]["reply"] == "a reply"
@@ -134,6 +164,33 @@ def test_two_turns_never_wait_on_the_model_together(tmp_path, model):
     assert [r["ok"] for r in responses] == [True, True]
     assert model.calls == 2
     assert model.most_active == 1
+
+
+def test_two_overlapping_turns_cannot_both_spend_the_last_of_the_budget(
+    tmp_path, model
+):
+    """ADR-061 D2 with ADR-063 D3: either turn fits under chat's $30 cap, both
+    do not, so the second must see what the first one cost."""
+    model.cost_usd = 0.30
+
+    async def scenario(send):
+        _record_spend(tmp_path, 29.50)
+        first = asyncio.create_task(send("chat.send", {"message": "one"}))
+        second = asyncio.create_task(send("chat.send", {"message": "two"}))
+        await _until_called(model)
+        # The first is allowed but not yet in the ledger: the moment a second
+        # check would pass on spend that is out of date.
+        await send("task.create", {"title": "gives the second turn time to start"})
+        model.release.release()
+        model.release.release()
+        return await asyncio.gather(first, second)
+
+    results = [r["result"] for r in _run(tmp_path, scenario)]
+    assert sorted(r["degraded"] for r in results) == [False, True]
+    (refused,) = [r for r in results if r["degraded"]]
+    assert "$30.00" in refused["reply"]
+    assert "$29.80 used" in refused["reply"]
+    assert model.calls == 1
 
 
 def test_a_repeated_key_during_the_wait_is_replayed_not_paid_twice(tmp_path, model):
