@@ -162,6 +162,8 @@ Commands additionally guarantee: transactional execution (DB-003 — the respons
 
 Verb `get`/`list`/`search`, side-effect-free: `task.list`, `plan.get {date}`, `memory.search` (Kang-facing hybrid, 06_MEMORY Part X), `memory.get`, `link.neighborhood {node, depth≤2}`, `invocation.get`, `audit.list`, `ledger.get`, `health.get`, `registry.get` (§16)… Queries respect scopes identically to commands (a plugin without `memory.read:{view}` gets `permission_denied` on `memory.search` over that view). Query results carry the store snapshot timestamp where staleness matters (assembler parity, AG-009).
 
+**Dated note (2026-12-28, ADR-060).** `task.list {limit?, cursor?}` is built: every unfinished task, deferred ones included, in API-008's default order. It is the first list with API-008's cursor; the older lists do not have one yet.
+
 ## 9. Streaming
 
 Streaming output (chat tokens, invocation progress, log tails) rides the event channel as ordered chunk events under the operation's `correlation_id`, terminated by an outcome event. Streams are cancellable (`invocation.cancel`); a dropped client reconnects and resumes by cursor or re-queries the finished resource — **no output exists only in flight** (crash-survivability: the outcome is always also a resource).
@@ -189,6 +191,7 @@ Streaming output (chat tokens, invocation progress, log tails) rides the event c
 
 - `plan.get {date}` (P0-deterministic: MUST succeed offline/model-less), `plan.adapt {changes}`, `plan.review.submit` (evening/weekly flows), `quest.complete/defer`.
   **Dated note (2026-12-27, ADR-059):** built as `task.complete` and `task.defer {id, until?}`; a quest is a task the Planner chose, and the task entity owns its transitions. `until` omitted means tomorrow in Kang's timezone.
+  **Dated note (2026-12-28, ADR-060):** a task is edited with `task.update {id, expected_revision, title?, priority?, due?, notes?}`. A field left out is unchanged; null clears `due` or `notes`; status moves only through a transition.
 - `agent.invoke {agent, input}` / `pipeline.run {pipeline, input}` → invocation resources; admission, permissions, budgets all downstream (the API adds nothing and removes nothing from 05_AGENTS semantics).
 - `job.list/get`, `job.enable/disable` (consequential for core jobs), `job.run_now {job}` (respects windows unless Kang overrides — override is itself the confirmation).
 - Plugin lifecycle: `plugin.validate/install/grant/enable/disable/remove` mapping 1:1 to the 08_PLUGIN state machine, install/enable/remove consequential.

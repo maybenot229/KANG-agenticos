@@ -54,6 +54,7 @@ from kang.api.operations import (
     make_project_list_handler,
     make_registry_get_handler,
     make_task_get_handler,
+    make_task_list_handler,
 )
 
 if TYPE_CHECKING:  # avoids a runtime cycle with composition.py (ADR-037)
@@ -84,6 +85,9 @@ def _build_query_handlers(w: "_HandlerWiring") -> dict:
         "registry.get": lambda conn: make_registry_get_handler(),
         "permission.list": lambda conn: make_permission_list_handler(w.wiring.engine),
         "task.get": lambda conn: make_task_get_handler(SqliteTaskStore(conn, w.clock)),
+        "task.list": lambda conn: make_task_list_handler(
+            SqliteTaskStore(conn, w.clock)
+        ),
         "deadline.list": lambda conn: make_deadline_list_handler(
             SqliteDeadlineStore(conn, w.clock)
         ),

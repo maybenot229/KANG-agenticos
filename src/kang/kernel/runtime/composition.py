@@ -89,9 +89,7 @@ from kang.api.operations import (
     make_project_complete_handler,
     make_project_create_handler,
     make_system_health_handler,
-    make_task_complete_handler,
-    make_task_create_handler,
-    make_task_defer_handler,
+    make_task_command_handlers,
 )
 from kang.api.operations.memory_ops import make_memory_handlers
 from kang.api.registry import OPERATIONS
@@ -284,9 +282,7 @@ def _build_handlers(w: _HandlerWiring) -> dict:
     `query_routing._build_query_handlers` instead (ADR-036 D4, resumed)."""
     task = (w.wiring.bus, w.stores.task_store, w.clock, w.new_id, w.device_id)
     return {
-        "task.create": make_task_create_handler(*task),
-        "task.complete": make_task_complete_handler(*task),
-        "task.defer": make_task_defer_handler(*task, w.today),
+        **make_task_command_handlers(*task, w.today),
         "deadline.create": make_deadline_create_handler(
             w.wiring.bus, w.stores.deadline_store, w.clock, w.new_id, w.device_id
         ),

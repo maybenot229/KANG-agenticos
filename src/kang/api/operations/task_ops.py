@@ -1,4 +1,4 @@
-"""task.create / task.get / task.complete / task.defer handlers.
+"""task.* handlers: create, get, list, complete, defer, update.
 
 Layer: api.
 Constitutional home: 12_API §2/§7/§8. `task.create` follows EB-004 through
@@ -7,41 +7,51 @@ owns (principal `kernel:tasks`, EB-010) with the request's correlation_id
 threaded through, and the state commit is the bus's step 3. `task.complete`
 (added 2026-08-09) follows the same shape publishing `task.updated`
 instead — already-registered event, ADR-004. `task.defer` (ADR-059) is the
-second transition and shares that publish path.
+second transition and shares that publish path; `task.update` (ADR-060) is
+the edit and shares it too. `task.list` is the read that finds a task to edit.
 """
 
 from __future__ import annotations
 
+import base64
+import json
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any, Callable
 
 from kang.api.dispatch import Handler, HandlerContext
 from kang.api.errors import ApiError
+from kang.api.schemas.task import DEFAULT_LIMIT, MAX_LIMIT
 from kang.domain.ports.clock import Clock
 from kang.domain.ports.eventlog import EventEnvelope
 from kang.domain.ports.task_store import (
     RevisionConflictError,
     Task,
+    TaskListPosition,
     TaskNotFoundError,
     TaskStore,
 )
 from kang.domain.tasks import (
+    EDITABLE_FIELDS,
     TaskDraft,
     TaskValidationError,
     complete_task,
     create_task,
     defer_task,
     task_event_payload,
+    update_task,
 )
 from kang.kernel.bus.bus import EventBus
 
 __all__ = [
     "TASKS_PRINCIPAL",
+    "make_task_command_handlers",
     "make_task_complete_handler",
     "make_task_create_handler",
     "make_task_defer_handler",
     "make_task_get_handler",
+    "make_task_list_handler",
+    "make_task_update_handler",
 ]
 
 TASKS_PRINCIPAL = "kernel:tasks"  # the domain that owns task truth (EB-010)
@@ -104,6 +114,54 @@ def make_task_get_handler(task_store: TaskStore) -> Handler:
     return handler
 
 
+def _encode_cursor(task: Task) -> str:
+    position = json.dumps([task.updated_at.isoformat(), task.id])
+    return base64.urlsafe_b64encode(position.encode()).decode()
+
+
+def _decode_cursor(cursor: str) -> TaskListPosition:
+    try:
+        updated_at, task_id = json.loads(base64.urlsafe_b64decode(cursor))
+        return TaskListPosition(datetime.fromisoformat(updated_at), task_id)
+    except (TypeError, ValueError) as exc:
+        raise ApiError("invalid_request", "cursor is not one task.list gave") from exc
+
+
+def make_task_list_handler(task_store: TaskStore) -> Handler:
+    """`task.list` (ADR-060 D3): every unfinished task, a page at a time,
+    last changed first. One extra row is read to learn whether another page
+    exists, so a full last page does not offer an empty next one."""
+
+    def handler(context: HandlerContext, params: dict[str, Any]) -> dict[str, Any]:
+        requested = params.get("limit")
+        limit = (
+            DEFAULT_LIMIT if requested is None else max(1, min(requested, MAX_LIMIT))
+        )
+        cursor = params.get("cursor")
+        after = None if cursor is None else _decode_cursor(cursor)
+        rows = task_store.list_unfinished(limit + 1, after)
+        page = rows[:limit]
+        return {
+            "tasks": [
+                {
+                    "id": t.id,
+                    "title": t.title,
+                    "status": t.status,
+                    "priority": t.priority,
+                    "due": t.due,
+                    "notes": t.notes,
+                    "plan_date": t.plan_date,
+                    "updated_at": t.updated_at.isoformat(),
+                    "revision": t.revision,
+                }
+                for t in page
+            ],
+            "next_cursor": _encode_cursor(page[-1]) if len(rows) > limit else None,
+        }
+
+    return handler
+
+
 @dataclass(frozen=True)
 class _TransitionDeps:
     """What publishing one task transition needs (11 §4)."""
@@ -160,12 +218,7 @@ def _publish_transition(
             commit_state=_commit,
         )
     except RevisionConflictError as exc:
-        current = deps.task_store.get(updated.id)
-        raise ApiError(
-            "conflict",
-            f"task {updated.id} changed since it was read",
-            details={"current_revision": current.revision},
-        ) from exc
+        raise _conflict(deps.task_store.get(updated.id)) from exc
     return committed_box[0]
 
 
@@ -230,3 +283,58 @@ def make_task_defer_handler(
         }
 
     return handler
+
+
+def _conflict(task: Task) -> ApiError:
+    return ApiError(
+        "conflict",
+        f"task {task.id} changed since it was read",
+        details={"current_revision": task.revision},
+    )
+
+
+def make_task_update_handler(
+    bus: EventBus,
+    task_store: TaskStore,
+    clock: Clock,
+    new_id: Callable[[], str],
+    device_id: str,
+) -> Handler:
+    """`task.update` (FR-002, ADR-060): edit a task's title, priority, due
+    date or notes. An edit is made from a copy Kang has been looking at, so
+    unlike a transition it names the revision it was made from, and a stale
+    one is refused rather than overwriting the newer change."""
+    deps = _TransitionDeps(bus, task_store, new_id, device_id)
+
+    def handler(context: HandlerContext, params: dict[str, Any]) -> dict[str, Any]:
+        task = _fetch(task_store, params, "task.update")
+        if params.get("expected_revision") != task.revision:
+            raise _conflict(task)
+        changes = {name: params[name] for name in EDITABLE_FIELDS if name in params}
+        try:
+            updated = update_task(task, changes, clock)
+        except TaskValidationError as exc:
+            raise ApiError("invalid_request", str(exc)) from exc
+        committed = _publish_transition(deps, updated, context.correlation_id)
+        return {"task_id": committed.id, "revision": committed.revision}
+
+    return handler
+
+
+def make_task_command_handlers(
+    bus: EventBus,
+    task_store: TaskStore,
+    clock: Clock,
+    new_id: Callable[[], str],
+    device_id: str,
+    today: Callable[[], date],
+) -> dict[str, Handler]:
+    """The task entity's commands by operation name, so the composition root
+    wires the entity once instead of once per command."""
+    shared = (bus, task_store, clock, new_id, device_id)
+    return {
+        "task.create": make_task_create_handler(*shared),
+        "task.complete": make_task_complete_handler(*shared),
+        "task.defer": make_task_defer_handler(*shared, today),
+        "task.update": make_task_update_handler(*shared),
+    }

@@ -15,7 +15,9 @@ from datetime import datetime
 from typing import Protocol
 
 __all__ = [
+    "UNFINISHED_STATUSES",
     "Task",
+    "TaskListPosition",
     "TaskNotFoundError",
     "TaskStore",
     "TaskStoreError",
@@ -23,6 +25,7 @@ __all__ = [
 ]
 
 TASK_STATUSES = ("open", "scheduled", "done", "deferred", "dropped")
+UNFINISHED_STATUSES = ("open", "scheduled", "deferred")
 
 
 @dataclass(frozen=True)
@@ -48,6 +51,15 @@ class Task:
     estimate_min: int | None = None
     actual_min: int | None = None
     completed_at: datetime | None = None
+
+
+@dataclass(frozen=True)
+class TaskListPosition:
+    """Where one page of `list_unfinished` ended: the last row's order key
+    (API-008: a cursor encodes `(order_key, id)`)."""
+
+    updated_at: datetime
+    id: str
 
 
 class TaskStoreError(Exception):
@@ -94,6 +106,15 @@ class TaskStore(Protocol):
         re-sorts by its own rank anyway; ordering here means the *fetch*
         cannot be the thing that varies between runs.
         """
+        ...
+
+    def list_unfinished(
+        self, limit: int, after: TaskListPosition | None = None
+    ) -> list[Task]:
+        """At most `limit` tasks in UNFINISHED_STATUSES, deferred ones
+        included whatever their return day (ADR-060 D3), in API-008's default
+        total order `updated_at desc, id desc`. `after` continues below that
+        position; it need not name a row that still exists."""
         ...
 
     def delete(self, task_id: str, deleted_by: str) -> None:

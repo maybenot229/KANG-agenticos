@@ -11,8 +11,10 @@ from dataclasses import replace
 
 from kang.domain.ports.clock import Clock
 from kang.domain.ports.task_store import (
+    UNFINISHED_STATUSES,
     RevisionConflictError,
     Task,
+    TaskListPosition,
     TaskNotFoundError,
 )
 
@@ -66,6 +68,24 @@ class FakeTaskStore:
             ),
             key=lambda t: (t.priority, t.due is None, t.due or "", t.id),
         )
+
+    def list_unfinished(
+        self, limit: int, after: TaskListPosition | None = None
+    ) -> list[Task]:
+        def position(at, task_id: str) -> tuple[str, str]:
+            return (at.isoformat(), task_id)  # text, as SQLite compares it
+
+        rows = [
+            t
+            for t in self._tasks.values()
+            if t.status in UNFINISHED_STATUSES
+            and (
+                after is None
+                or position(t.updated_at, t.id) < position(after.updated_at, after.id)
+            )
+        ]
+        rows.sort(key=lambda t: position(t.updated_at, t.id), reverse=True)
+        return rows[:limit]
 
     def delete(self, task_id: str, deleted_by: str) -> None:
         if task_id not in self._tasks:

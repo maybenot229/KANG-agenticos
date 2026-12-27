@@ -26,6 +26,8 @@ const EMPTY_PLAN = {
   deferred_count: 0,
 };
 
+const NO_TASKS = { tasks: [], next_cursor: null };
+
 const ACTIVE_GOAL = {
   id: "goal-1",
   title: "Ship KANG v0.1",
@@ -39,6 +41,7 @@ function mockPlanThenGoals(goals: unknown[] = []) {
     if (operation === "plan.generate") return Promise.resolve(EMPTY_PLAN);
     if (operation === "deadline.list") return Promise.resolve({ deadlines: [] });
     if (operation === "goal.list") return Promise.resolve({ goals });
+    if (operation === "task.list") return Promise.resolve(NO_TASKS);
     return Promise.reject(new Error(`unexpected operation ${operation}`));
   });
 }
@@ -71,6 +74,7 @@ describe("PlanScreen — Goals", () => {
           goals: listCallCount === 1 ? [ACTIVE_GOAL] : [],
         });
       }
+      if (operation === "task.list") return Promise.resolve(NO_TASKS);
       if (operation === "goal.achieve") {
         return Promise.resolve({ goal_id: "goal-1", revision: 2 });
       }
