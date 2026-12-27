@@ -32,6 +32,7 @@ from kang.domain.ports.agent_definition import (
 )
 from kang.domain.ports.conversation_store import ConversationNotFound, Message
 from kang.domain.ports.model_provider import (
+    BudgetRefused,
     ModelResult,
     NoProviderAvailable,
     ProviderRefused,
@@ -347,6 +348,16 @@ def test_run_cognitive_agent_degrades_never_inventing_a_reply(exc):
     deps = _cognitive_deps(route=route)
     result = run_cognitive_agent(CHAT_AGENT, "hi", [], (), deps)
     assert result.response == {"reply": CHAT_AGENT.degradation, "degraded": True}
+
+
+def test_run_cognitive_agent_says_which_budget_stopped_it():
+    # 05_AGENTS §13: a budget refusal names its constraint, not a vague outage.
+    route = _RecordingRoute(raises=BudgetRefused("The $50.00 budget is used up."))
+    result = run_cognitive_agent(CHAT_AGENT, "hi", [], (), _cognitive_deps(route=route))
+    assert result.response == {
+        "reply": "The $50.00 budget is used up.",
+        "degraded": True,
+    }
 
 
 def test_run_cognitive_agent_propagates_provider_refused():
