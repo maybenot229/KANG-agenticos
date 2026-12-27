@@ -30,6 +30,7 @@ from kang.domain.ports.model_provider import (
     ModelResult,
     NoProviderAvailable,
     ProviderRefused,
+    ProviderTimedOut,
     ProviderUnavailable,
     TaskSpec,
 )
@@ -153,10 +154,13 @@ class Router:
                 last_error = exc
                 self._record_failure(entry.name)
                 billed = exc.billed
+                outcome = "fallback" if has_next else "error"
+                if isinstance(exc, ProviderTimedOut):
+                    outcome = "timeout"
                 self._log(
                     entry,
                     spec,
-                    "fallback" if has_next else "error",
+                    outcome,
                     billed.tokens_in if billed is not None else 0,
                     billed.tokens_out if billed is not None else 0,
                     billed,

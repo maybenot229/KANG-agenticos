@@ -40,6 +40,7 @@ __all__ = [
     "ModelResult",
     "NoProviderAvailable",
     "ProviderRefused",
+    "ProviderTimedOut",
     "ProviderUnavailable",
     "StructuredOutputInvalid",
     "TaskSpec",
@@ -111,6 +112,26 @@ class ProviderUnavailable(Exception):
     def __init__(self, message: str, billed: ModelResult | None = None) -> None:
         super().__init__(message)
         self.billed = billed
+
+
+class ProviderTimedOut(ProviderUnavailable):
+    """No answer came in time, so whether the provider charged is unknown.
+    `billed` then carries the call's worst-case cost and zero tokens (ADR-061
+    D7): the budget must assume the money is gone, and the ledger's `timeout`
+    outcome marks the figure as an upper bound, not a measurement."""
+
+    def __init__(self, message: str, worst_case_usd: float) -> None:
+        super().__init__(
+            message,
+            billed=ModelResult(
+                text=None,
+                structured=None,
+                tokens_in=0,
+                tokens_out=0,
+                cost_usd=worst_case_usd,
+                latency_ms=0,
+            ),
+        )
 
 
 class ProviderRefused(Exception):

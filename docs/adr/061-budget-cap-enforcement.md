@@ -71,9 +71,19 @@ Source: Anthropic's models overview and pricing pages, read 2026-12-27. Neither 
 | Orchestrator admission precheck | The Orchestrator gains admission (M7's remaining work). The Router check stays the authority |
 | Spend on the health panel and budget pulse; SEC-009's event and notification for a budget halt | The next UI slice that touches the system screen. Today a refusal writes a warning to the log |
 
+### D7 — One attempt per call, and a timeout is recorded at its worst case
+
+The Anthropic client now gets `timeout=60` and `max_retries=0`. ADR-044 D6 already required the 60-second bound for chat; nothing enforced it. The chat-screen PR makes the identical change, and it is needed here too: the SDK's default of two silent retries would add attempts that neither the check nor the ledger sees.
+
+When a call times out, KANG cannot know whether Anthropic charged for it. The ledger row gets the outcome `timeout`, zero tokens, and the call's worst-case cost (about $0.32 or more for Opus 5.6). ADR-038 reserved that outcome for exactly this distinction.
+
+- *Alternative: record zero.* Rejected: repeated timeouts could spend past the cap unseen.
+- *Trade-off:* the ledger can overstate real spend after timeouts. Those rows are identifiable by their outcome, so the bias is visible and errs toward stopping early.
+
 ## Limits
 
-- **Attempts that time out are not counted.** The Anthropic SDK retries failed requests by default. If a request times out after the provider did the work, that attempt may be billed, but no usage comes back to record. The cap therefore bounds *recorded* spend. A spend limit in the Anthropic Console covers this gap.
+- **A connection that drops mid-answer is recorded as free.** It looks the same to KANG as being offline, and charging every offline attempt against the budget would be wrong. A spend limit in the Anthropic Console covers this gap.
+- **Long answers may hit the 60-second limit.** Opus 5.6 thinks first, and no live call has been made to measure how long it takes. If timeouts are common, lower the model's effort setting or revisit ADR-044's bound.
 - **Prices are a snapshot.** If Anthropic raises a price, the ledger under-counts until the table is updated.
 
 ## Consequences

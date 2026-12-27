@@ -14,6 +14,7 @@ from kang.domain.ports.model_provider import (
     BudgetRefused,
     ModelResult,
     NoProviderAvailable,
+    ProviderTimedOut,
     ProviderUnavailable,
     TaskSpec,
 )
@@ -165,6 +166,17 @@ def test_a_failed_call_that_was_billed_counts_toward_the_cap():
     with pytest.raises(ProviderUnavailable):
         router.route(CHAT, "hello")
     assert [(c.outcome, c.cost_usd) for c in calls.calls] == [("error", 0.4)]
+    with pytest.raises(BudgetRefused):
+        router.route(CHAT, "hello")
+
+
+def test_timeouts_use_up_the_budget_at_their_worst_case():
+    calls, provider = FakeModelCallStore(), _paid(worst=0.5)
+    provider.queue(ProviderTimedOut("no answer", 0.5))
+    router = _router(calls, provider, cap=0.9)
+    with pytest.raises(ProviderTimedOut):
+        router.route(CHAT, "hello")
+    assert [(c.outcome, c.cost_usd) for c in calls.calls] == [("timeout", 0.5)]
     with pytest.raises(BudgetRefused):
         router.route(CHAT, "hello")
 

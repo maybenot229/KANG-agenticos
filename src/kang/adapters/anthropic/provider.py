@@ -29,6 +29,7 @@ from kang.domain.ports.model_provider import (
     EmbeddingResult,
     ModelResult,
     ProviderRefused,
+    ProviderTimedOut,
     ProviderUnavailable,
     TaskSpec,
 )
@@ -41,6 +42,14 @@ CREDENTIAL_NAME = "kang.model_provider.anthropic"
 # thinking counts against this limit, so a low one can end a reply before
 # its first visible word. It also bounds one call's output cost (D2).
 MAX_TOKENS = 16_000
+
+# The bound ADR-044 D6 rests its blocking exception on (chat's timeout_s=60,
+# retry=0). The SDK's own defaults are 600 s and two silent retries, and
+# `chat.send` holds the write-executor while it waits, so without this a hung
+# provider stops the whole Core for up to half an hour. Every caller today is
+# chat; a second one with a different timeout_s needs it carried by TaskSpec.
+CALL_TIMEOUT_S = 60
+MAX_RETRIES = 0
 
 # SDK exceptions that mean "this specific request or credential is the
 # problem" — never retried, never advances the Router's fallback chain
@@ -139,7 +148,9 @@ class AnthropicProvider:
             # -> next in chain") instead of the whole route() call
             # crashing on an exception type it doesn't expect.
             raise ProviderUnavailable(str(exc)) from exc
-        client = anthropic.Anthropic(api_key=api_key)
+        client = anthropic.Anthropic(
+            api_key=api_key, timeout=CALL_TIMEOUT_S, max_retries=MAX_RETRIES
+        )
         started = time.monotonic()
         try:
             response = client.messages.create(
@@ -149,6 +160,10 @@ class AnthropicProvider:
             )
         except _REFUSAL_ERRORS as exc:
             raise ProviderRefused(str(exc)) from exc
+        except anthropic.APITimeoutError as exc:
+            raise ProviderTimedOut(
+                str(exc), self.worst_case_cost_usd(model, prompt) or 0.0
+            ) from exc
         except anthropic.AnthropicError as exc:
             raise ProviderUnavailable(str(exc)) from exc
         latency_ms = int((time.monotonic() - started) * 1000)

@@ -28,9 +28,9 @@ class ModelCall:
     succeeded; `fallback` = this attempt failed but the chain had
     another candidate to try next; `error` = this attempt (or the
     route's last attempt) failed with no further candidate; `timeout`
-    is reserved, unused until a real provider adapter can distinguish a
-    genuine timeout from `ProviderUnavailable`'s broader "could not
-    reach it" — named here rather than fabricated early."""
+    = no answer came in time, whether or not another candidate followed;
+    its `cost_usd` is the call's worst case, not a measurement (ADR-061
+    D7)."""
 
     provider: str
     model: str

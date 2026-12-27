@@ -14,6 +14,7 @@ import pytest
 from anthropic import (
     AnthropicError,
     APIConnectionError,
+    APITimeoutError,
     AuthenticationError,
     BadRequestError,
 )
@@ -24,6 +25,7 @@ from kang.adapters.anthropic.provider import CREDENTIAL_NAME, AnthropicProvider
 from kang.adapters.fakes.credentials import FakeCredentialStore
 from kang.domain.ports.model_provider import (
     ProviderRefused,
+    ProviderTimedOut,
     ProviderUnavailable,
     TaskSpec,
 )
@@ -65,13 +67,15 @@ class _FakeMessages:
 
 
 class _FakeClient:
-    """Stands in for `anthropic.Anthropic` — captures the api_key it was
+    """Stands in for `anthropic.Anthropic` — captures what it was
     constructed with, exposes a controllable `.messages.create`."""
 
     instances: list["_FakeClient"] = []
 
-    def __init__(self, api_key: str) -> None:
+    def __init__(self, api_key: str, timeout: float, max_retries: int) -> None:
         self.api_key = api_key
+        self.timeout = timeout
+        self.max_retries = max_retries
         self.messages = _FakeMessages(_FakeClient.next_outcome)
         _FakeClient.instances.append(self)
 
@@ -110,6 +114,18 @@ def test_fetches_the_credential_by_the_declared_name_fresh_every_call(monkeypatc
     # for the duration of the call).
     assert len(_FakeClient.instances) == 2
     assert all(c.api_key == "sk-abc" for c in _FakeClient.instances)
+
+
+def test_one_call_is_bounded_and_never_retried_by_the_sdk(monkeypatch):
+    """ADR-044 D6: chat may block only because one call is bounded."""
+    _install(monkeypatch, _message("ok", 1, 1))
+    provider = AnthropicProvider(FakeCredentialStore({CREDENTIAL_NAME: "sk-abc"}))
+
+    provider.call(SPEC, "claude-haiku-5-5", "hello")
+
+    (client,) = _FakeClient.instances
+    assert client.timeout == 60
+    assert client.max_retries == 0
 
 
 def test_a_missing_credential_becomes_provider_unavailable(monkeypatch):
@@ -156,6 +172,16 @@ def test_connection_error_becomes_provider_unavailable(monkeypatch):
 
     with pytest.raises(ProviderUnavailable):
         provider.call(SPEC, "claude-haiku-5-5", "hello")
+
+
+def test_a_timeout_reports_the_worst_case_it_may_have_cost(monkeypatch):
+    # ADR-061 D7: the provider may have charged; the budget assumes it did.
+    _install(monkeypatch, APITimeoutError(request=_REQUEST))
+    provider = AnthropicProvider(FakeCredentialStore({CREDENTIAL_NAME: "sk-abc"}))
+    with pytest.raises(ProviderTimedOut) as caught:
+        provider.call(SPEC, "claude-opus-5-6", "hello")
+    worst = provider.worst_case_cost_usd("claude-opus-5-6", "hello")
+    assert caught.value.billed.cost_usd == worst > 0
 
 
 def test_an_unrecognized_anthropic_error_defaults_to_provider_unavailable(monkeypatch):
