@@ -8,11 +8,13 @@ The claim under test: `task.complete` publishes `task.updated`
 `deadline.updated`. `task.create`/`task.get` have no handler-level test
 file of their own yet (a pre-existing gap, not touched here); this file
 starts with `task.complete` and can grow to cover them later.
+`task.defer` (ADR-059) makes the same claim and adds its return day.
 """
 
 from __future__ import annotations
 
 import itertools
+from datetime import date
 
 import pytest
 
@@ -25,7 +27,7 @@ from kang.adapters.fakes.sleeper import FakeSleeper
 from kang.adapters.fakes.task_store import FakeTaskStore
 from kang.api.dispatch import HandlerContext
 from kang.api.errors import ApiError
-from kang.api.operations import make_task_complete_handler
+from kang.api.operations import make_task_complete_handler, make_task_defer_handler
 from kang.domain.ports.task_store import RevisionConflictError
 from kang.domain.tasks import TaskDraft, create_task
 from kang.kernel.audit.service import AuditService
@@ -147,3 +149,69 @@ class TestComplete:
             _complete(wiring, id="task-0001")
         assert exc_info.value.code == "conflict"
         assert exc_info.value.details["current_revision"] == 1
+
+
+TODAY = date(2026, 3, 2)
+
+
+def _defer(wiring, **params):
+    handler = make_task_defer_handler(
+        wiring["bus"],
+        wiring["store"],
+        wiring["clock"],
+        wiring["new_id"],
+        DEVICE,
+        lambda: TODAY,
+    )
+    return handler(wiring["context"], params)
+
+
+class TestDefer:
+    """`task.defer` (FR-002, ADR-059)."""
+
+    def test_defers_to_the_given_day_and_publishes_task_updated(self, wiring):
+        _seed_task(wiring)
+        result = _defer(wiring, id="task-0001", until="2026-03-09")
+        assert result == {
+            "task_id": "task-0001",
+            "revision": 2,
+            "deferred_until": "2026-03-09",
+        }
+        assert wiring["store"].get("task-0001").status == "deferred"
+        (stored,) = wiring["log"].read_from(0)
+        assert stored.envelope.type == "task.updated"
+        assert stored.envelope.recovery_grade is True
+        assert stored.envelope.payload["status"] == "deferred"
+        assert stored.envelope.payload["plan_date"] == "2026-03-09"
+
+    def test_no_day_given_means_tomorrow_by_the_injected_day(self, wiring):
+        _seed_task(wiring)
+        assert _defer(wiring, id="task-0001")["deferred_until"] == "2026-03-03"
+
+    def test_a_deferred_task_can_be_deferred_again(self, wiring):
+        _seed_task(wiring)
+        _defer(wiring, id="task-0001")
+        result = _defer(wiring, id="task-0001", until="2026-04-01")
+        assert result["deferred_until"] == "2026-04-01"
+
+    @pytest.mark.parametrize("until", ["2026-03-02", "2026-03-01", "soon", 5])
+    def test_a_day_not_after_today_or_not_a_date_is_invalid_request(
+        self, wiring, until
+    ):
+        _seed_task(wiring)
+        with pytest.raises(ApiError) as exc_info:
+            _defer(wiring, id="task-0001", until=until)
+        assert exc_info.value.code == "invalid_request"
+        assert _published(wiring) == []
+
+    def test_deferring_a_done_task_is_invalid_request(self, wiring):
+        _seed_task(wiring)
+        _complete(wiring, id="task-0001")
+        with pytest.raises(ApiError) as exc_info:
+            _defer(wiring, id="task-0001")
+        assert exc_info.value.code == "invalid_request"
+
+    def test_unknown_id_is_not_found(self, wiring):
+        with pytest.raises(ApiError) as exc_info:
+            _defer(wiring, id="task-ghost")
+        assert exc_info.value.code == "not_found"

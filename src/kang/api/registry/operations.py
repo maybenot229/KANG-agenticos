@@ -61,6 +61,8 @@ from kang.api.schemas.task import (
     TaskCompleteResponse,
     TaskCreateRequest,
     TaskCreateResponse,
+    TaskDeferRequest,
+    TaskDeferResponse,
     TaskGetRequest,
     TaskGetResponse,
 )
@@ -227,6 +229,16 @@ OPERATIONS: tuple[dict[str, Any], ...] = (
         schemas=OperationSchemas(
             request=TaskCompleteRequest, response=TaskCompleteResponse
         ),
+    ),
+    # task.defer (ADR-059): FR-002's second verb, same scope as the entity's
+    # other writes.
+    _op(
+        "task.defer",
+        "command",
+        "task.write",
+        True,
+        "Set a task aside until a day (tomorrow if none is given).",
+        schemas=OperationSchemas(request=TaskDeferRequest, response=TaskDeferResponse),
     ),
     # Deadlines (M5). Scope names follow 05 §9's domain-verb vocabulary
     # (`deadlines.set`, `deadlines.mark_alerted`), not a new one. Neither is

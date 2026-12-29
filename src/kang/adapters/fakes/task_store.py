@@ -52,9 +52,18 @@ class FakeTaskStore:
         self._tasks[task.id] = committed
         return committed
 
-    def plannable(self) -> list[Task]:
+    def plannable(self, plan_date: str) -> list[Task]:
         return sorted(
-            (t for t in self._tasks.values() if t.status in ("open", "scheduled")),
+            (
+                t
+                for t in self._tasks.values()
+                if t.status in ("open", "scheduled")
+                or (
+                    t.status == "deferred"
+                    and t.plan_date is not None
+                    and t.plan_date <= plan_date
+                )
+            ),
             key=lambda t: (t.priority, t.due is None, t.due or "", t.id),
         )
 

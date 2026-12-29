@@ -23,6 +23,7 @@
 .quests__item {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: var(--space-3);
   padding: var(--space-3);
   background: var(--color-surface);
@@ -46,6 +47,17 @@
 .quests__done:disabled {
   color: var(--color-text-disabled);
   cursor: not-allowed;
+}
+
+.quests__defer {
+  flex-shrink: 0;
+  font-size: var(--type-scale-xs);
+  padding: var(--space-1) var(--space-2);
+  background: transparent;
+  color: var(--color-text-secondary);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
 }
 
 .quests__title {

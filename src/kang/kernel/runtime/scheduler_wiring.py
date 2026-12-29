@@ -24,8 +24,10 @@ new legitimate import earns a contract entry, not a workaround).
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime, timezone
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from kang.adapters.config.planner_config import (
@@ -61,6 +63,7 @@ __all__ = [
     "_make_schedule_parser",
     "_tick_forever",
     "_wire_scheduler",
+    "make_planning_day",
 ]
 
 SCHEDULER_PRINCIPAL = "kernel:scheduler"  # dispatches jobs (already audits
@@ -287,6 +290,23 @@ class _SchedulerWiring:
     job_store: object
     kill_switch: object
     agent_registry: AgentRegistry  # ADR-043: AGENT_ROUTED_JOBS' own lookup
+
+
+def make_planning_day(kang_home: Path, clock) -> Callable[[], date]:
+    """What day it is for Kang (ADR-059 D4): the clock's UTC instant read in
+    `kang.toml`'s timezone, the one the morning trigger already uses. At
+    05:45 in Kuching the UTC day is still yesterday, so a plan dated by UTC
+    carries the wrong date.
+
+    With `kang.toml` missing or invalid the day is the UTC one.
+    `_wire_scheduler` reports that same condition as
+    `automation.unconfigured`, so it is not silent."""
+    try:
+        triggers = load_planner_triggers(kang_home / "config" / "kang.toml")
+    except PlannerConfigError:
+        return lambda: clock.now().astimezone(timezone.utc).date()
+    zone = ZoneInfo(triggers.timezone)
+    return lambda: clock.now().astimezone(zone).date()
 
 
 def _wire_scheduler(wiring: _SchedulerWiring):

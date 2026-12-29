@@ -39,8 +39,9 @@ __all__ = [
 # constraint that matters — a plan that lists everything is not a plan.
 MAX_QUESTS = 5
 
-# Tasks eligible to be planned. `done`/`dropped` are finished; `deferred` is
-# Kang's explicit "not now" and the Planner does not overrule him (P6).
+# Tasks always eligible to be planned. `done`/`dropped` are finished;
+# `deferred` is Kang's explicit "not now", eligible only from its return day
+# (ADR-059 D3) — before that the Planner does not overrule him (P6).
 _PLANNABLE_STATUSES = ("open", "scheduled")
 
 
@@ -68,6 +69,13 @@ class Plan:
     calendar: tuple[CalendarEvent, ...]
     estimated_minutes: int
     deferred_count: int
+
+
+def _is_eligible(task: Task, plan_date: str) -> bool:
+    """May this task be planned on `plan_date`? ISO dates compare as text."""
+    if task.status == "deferred":
+        return task.plan_date is not None and task.plan_date <= plan_date
+    return task.status in _PLANNABLE_STATUSES
 
 
 def _quest_rank(task: Task) -> tuple:
@@ -99,7 +107,7 @@ def build_plan(inputs: PlanInputs) -> Plan:
     flagged, not guessed. Until then the plan shows the deadlines plainly
     and lets priority drive the order.
     """
-    candidates = tuple(t for t in inputs.tasks if t.status in _PLANNABLE_STATUSES)
+    candidates = tuple(t for t in inputs.tasks if _is_eligible(t, inputs.plan_date))
     ranked = tuple(sorted(candidates, key=_quest_rank))
     quests = ranked[:MAX_QUESTS]
     return Plan(
