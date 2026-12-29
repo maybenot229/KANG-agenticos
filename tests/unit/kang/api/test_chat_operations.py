@@ -2,7 +2,8 @@
 real cognitive-agent/turn run is injected as a plain `ChatRun`
 callable; this test proves the handler reads `message`/`context_chips`/
 `conversation_id` from params, returns the callable's own response
-verbatim, and converts `ConversationNotFound` to `invalid_request`.
+verbatim, and converts `ConversationNotFound` to `invalid_request` and
+`ProviderRefused` to an `internal` error that says what to check.
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ from kang.api.dispatch import HandlerContext
 from kang.api.errors import ApiError
 from kang.api.operations import make_chat_send_handler
 from kang.domain.ports.conversation_store import ConversationNotFound
+from kang.domain.ports.model_provider import ProviderRefused
 
 CONTEXT = HandlerContext(
     principal="kang", correlation_id="corr-1", trigger="cli", first_party=True
@@ -78,3 +80,16 @@ def test_handler_converts_conversation_not_found_to_invalid_request():
         handler(CONTEXT, {"message": "hi", "conversation_id": "ghost"})
 
     assert exc_info.value.code == "invalid_request"
+
+
+def test_handler_reports_a_provider_refusal_with_its_reason_and_a_remedy():
+    def chat(message, context_chips, conversation_id, correlation_id) -> dict:
+        raise ProviderRefused("model not found")
+
+    handler = make_chat_send_handler(chat)
+    with pytest.raises(ApiError) as exc_info:
+        handler(CONTEXT, {"message": "hi"})
+
+    assert exc_info.value.code == "internal"
+    assert "model not found" in exc_info.value.message
+    assert "providers.toml" in exc_info.value.remedy

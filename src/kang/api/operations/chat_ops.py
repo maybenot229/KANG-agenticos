@@ -15,6 +15,10 @@ port exception (`kang.domain.ports.conversation_store`), which `api`
 MAY import (only `kang.agents`/`adapters`/`plugins_sdk` are forbidden)
 — caught here and converted to `invalid_request`, the one place this
 handler needs to know anything beyond "call this function."
+`ProviderRefused` is caught for the same reason: left to the dispatcher's
+top-level catch it kept the `internal` code but left the invocation row
+unfinished, so a refused turn read as "running" forever. The code is
+unchanged; only an `ApiError` closes the row as failed.
 """
 
 from __future__ import annotations
@@ -25,6 +29,7 @@ from typing import Any
 from kang.api.dispatch import Handler, HandlerContext
 from kang.api.errors import ApiError
 from kang.domain.ports.conversation_store import ConversationNotFound
+from kang.domain.ports.model_provider import ProviderRefused
 
 __all__ = ["ChatRun", "make_chat_send_handler"]
 
@@ -51,5 +56,12 @@ def make_chat_send_handler(chat: ChatRun) -> Handler:
             return chat(message, context_chips, conversation_id, context.correlation_id)
         except ConversationNotFound as exc:
             raise ApiError("invalid_request", str(exc)) from exc
+        except ProviderRefused as exc:
+            raise ApiError(
+                "internal",
+                f"The model provider refused this request: {exc}",
+                remedy="Check the model key and the model names in "
+                "providers.toml, then send the message again.",
+            ) from exc
 
     return handler

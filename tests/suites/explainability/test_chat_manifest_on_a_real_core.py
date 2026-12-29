@@ -13,23 +13,29 @@ from pathlib import Path
 
 import pytest
 
+from kang.adapters.anthropic.provider import AnthropicProvider
 from kang.adapters.sqlite.connection import open_connection
 from kang.adapters.sqlite.invocation_store import SqliteInvocationStore
 from kang.api.dispatch import ApiRequest
+from kang.domain.ports.model_provider import ProviderRefused
 from kang.kernel.runtime.composition import build_core
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
-@pytest.fixture
-def core(tmp_path):
-    config = tmp_path / "config"
+def _write_config(home, *names):
+    config = home / "config"
     config.mkdir()
-    for name in ("memory.toml", "permissions.toml"):
+    for name in names:
         (config / name).write_text(
             (REPO_ROOT / "config" / "defaults" / name).read_text(encoding="utf-8"),
             encoding="utf-8",
         )
+
+
+@pytest.fixture
+def core(tmp_path):
+    _write_config(tmp_path, "memory.toml", "permissions.toml")
     built = build_core(tmp_path)
     yield built, tmp_path
     built.close()
@@ -80,3 +86,32 @@ def test_a_degraded_chat_turn_still_records_a_content_free_manifest(core):
     assert [e["id"] for e in manifest["relevance"]] == [fact]
     assert manifest["semantic"] == "unavailable"
     assert "Fridays" not in row.manifest and "robotics meet" not in row.manifest
+
+
+def test_a_refused_chat_turn_closes_its_invocation_as_failed(tmp_path, monkeypatch):
+    """05 §14: a refused turn is explainable as failed, never left
+    looking like it is still running."""
+
+    def refuse(self, spec, model, prompt, response_schema=None):
+        raise ProviderRefused("model not found")
+
+    monkeypatch.setattr(AnthropicProvider, "call", refuse)
+    _write_config(tmp_path, "memory.toml", "permissions.toml", "providers.toml")
+    built = build_core(tmp_path)
+    try:
+        token = built.mint_first_party_session().token
+        sent = _call(built, token, "chat.send", {"message": "hi"})
+        assert sent["ok"] is False
+        assert sent["error"]["code"] == "internal"
+    finally:
+        built.close()
+
+    conn = open_connection(tmp_path / "kang.db")
+    try:
+        row = SqliteInvocationStore(conn).by_correlation(
+            sent["error"]["correlation_id"]
+        )
+    finally:
+        conn.close()
+    assert row.outcome == "failed"
+    assert row.finished is not None

@@ -38,6 +38,14 @@ CREDENTIAL_NAME = "kang.model_provider.anthropic"
 
 MAX_TOKENS = 4096
 
+# The bound ADR-044 D6 rests its blocking exception on (chat's timeout_s=60,
+# retry=0). The SDK's own defaults are 600 s and two silent retries, and
+# `chat.send` holds the write-executor while it waits, so without this a hung
+# provider stops the whole Core for up to half an hour. Every caller today is
+# chat; a second one with a different timeout_s needs it carried by TaskSpec.
+CALL_TIMEOUT_S = 60
+MAX_RETRIES = 0
+
 # SDK exceptions that mean "this specific request or credential is the
 # problem" — never retried, never advances the Router's fallback chain
 # (ADR-039 D3: trying a different provider doesn't fix a malformed
@@ -108,7 +116,9 @@ class AnthropicProvider:
             # -> next in chain") instead of the whole route() call
             # crashing on an exception type it doesn't expect.
             raise ProviderUnavailable(str(exc)) from exc
-        client = anthropic.Anthropic(api_key=api_key)
+        client = anthropic.Anthropic(
+            api_key=api_key, timeout=CALL_TIMEOUT_S, max_retries=MAX_RETRIES
+        )
         started = time.monotonic()
         try:
             response = client.messages.create(
