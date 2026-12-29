@@ -135,6 +135,7 @@ Commands additionally guarantee: transactional execution (DB-003 — the respons
 - Delivery to connected clients is at-least-once with client-side dedup by `event_id`; disconnected clients MAY resume from a cursor (`after event_id`) within the event-log retention window (90 days, D006) — the UI's "what changed?" zone is literally this resume.
 - The event vocabulary is the bus vocabulary (D006, 08_PLUGIN Appendix D) — the API adds no second event language. Plugin subscribers receive only the plugin-visible subset; sensitive-context events are filtered per principal (08_PLUGIN Appendix D rule).
 - Events are **facts, not commands**: receiving an event grants no authority and demands no action (SEC-002's spirit applied to clients).
+- **Dated note (2026-12-27, ADR-064).** The event channel is not built. The "what changed?" resume is served by the query `digest.get`, which takes the last seen `event_id` and returns new and finished items, never payloads.
 
 | Field | Type | Semantics |
 |---|---|---|

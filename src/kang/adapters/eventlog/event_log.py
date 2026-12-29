@@ -124,6 +124,14 @@ class SqliteEventLog:
         ).fetchall()
         return [_row_to_stored(row) for row in rows]
 
+    def recent_confirmed(self, after_seq: int, limit: int) -> list[StoredEvent]:
+        rows = self._conn.execute(
+            f"SELECT {_COLUMNS} FROM event WHERE seq > ? AND state = 'confirmed' "
+            "ORDER BY seq DESC LIMIT ?",
+            (after_seq, limit),
+        ).fetchall()
+        return [_row_to_stored(row) for row in rows]
+
     def find_by_event_id(self, event_id: str) -> StoredEvent | None:
         row = self._conn.execute(
             f"SELECT {_COLUMNS} FROM event WHERE event_id = ?", (event_id,)

@@ -43,6 +43,7 @@ from kang.api.operations import (
     make_competition_list_handler,
     make_conversation_list_handler,
     make_deadline_list_handler,
+    make_digest_get_handler,
     make_explain_invocation_handler,
     make_explain_stub_handler,
     make_goal_list_handler,
@@ -53,13 +54,18 @@ from kang.api.operations import (
     make_permission_list_handler,
     make_project_list_handler,
     make_registry_get_handler,
+    make_system_health_handler,
     make_task_get_handler,
 )
 
 if TYPE_CHECKING:  # avoids a runtime cycle with composition.py (ADR-037)
     from kang.kernel.runtime.composition import Core, _HandlerWiring
 
-__all__ = ["_build_query_handlers", "_dispatch_query"]
+__all__ = [
+    "_build_event_log_query_handlers",
+    "_build_query_handlers",
+    "_dispatch_query",
+]
 
 
 def _build_query_handlers(w: "_HandlerWiring") -> dict:
@@ -75,11 +81,8 @@ def _build_query_handlers(w: "_HandlerWiring") -> dict:
     per-call reconstruction; the permission engine holds in-memory
     grants loaded once at boot, no connection at all.
 
-    `system.health` is the one query operation NOT here (see
-    `composition.py`'s `_build_handlers` instead): its `backups`
-    dependency (`SqliteBackupService`) needs both `kang.db` AND
-    `events/eventlog.db`, and `ReadPool` opens only one connection type
-    per worker today — a gap named, not silently worked around."""
+    `system.health` and `digest.get` are the two query operations NOT
+    here (see `_build_event_log_query_handlers`)."""
     return {
         "registry.get": lambda conn: make_registry_get_handler(),
         "permission.list": lambda conn: make_permission_list_handler(w.wiring.engine),
@@ -111,6 +114,22 @@ def _build_query_handlers(w: "_HandlerWiring") -> dict:
             SqliteHeldActionStore(conn)
         ),
         **_build_query_project_cluster_handlers(w),
+    }
+
+
+def _build_event_log_query_handlers(w: "_HandlerWiring") -> dict:
+    """The two queries that run on the write-executor, not the read pool.
+    `system.health`'s `backups` dependency (`SqliteBackupService`) and
+    `digest.get` (ADR-064) both need `kang.db` AND `events/eventlog.db`, and
+    `ReadPool` opens only one connection type per worker today — a gap
+    named, not silently worked around."""
+    return {
+        "system.health": make_system_health_handler(
+            w.stores.job_store, w.stores.kill_switch, w.backups, w.clock
+        ),
+        "digest.get": make_digest_get_handler(
+            w.wiring.event_log, w.stores.invocations, w.clock
+        ),
     }
 
 

@@ -16,7 +16,11 @@ from kang.adapters.sqlite.idempotency_store import SqliteIdempotencyStore
 from kang.adapters.sqlite.invocation_store import SqliteInvocationStore
 from kang.adapters.sqlite.migrations import apply_migrations
 from kang.adapters.sqlite.session_store import SqliteSessionStore
-from kang.domain.ports.invocation import Invocation, InvocationNotFound
+from kang.domain.ports.invocation import (
+    AgentRunCounts,
+    Invocation,
+    InvocationNotFound,
+)
 from kang.domain.ports.session import Session, SessionInvalid
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -102,3 +106,25 @@ def test_session_resolve_and_invalid(conn):
     assert resolved.principal == "kang" and resolved.first_party is True
     with pytest.raises(SessionInvalid):
         store.resolve("ghost")
+
+
+def test_agent_run_counts_cover_agent_principals_after_the_given_time(conn):
+    store = SqliteInvocationStore(conn)
+    runs = [
+        ("1", "agent:deadline_sweep", "failed"),
+        ("2", "agent:deadline_sweep", "ok"),
+        ("3", "agent:backup_monitor", "failed"),
+        ("4", "kang", "failed"),
+    ]
+    for n, principal, outcome in runs:
+        started = f"2026-01-0{n}T00:00:00+00:00"
+        store.start(
+            replace(
+                _invocation(f"corr-{n}"), id=n, principal=principal, started=started
+            )
+        )
+        store.finish(n, outcome, started)
+
+    assert store.agent_run_counts(None) == AgentRunCounts(total=3, failed=2)
+    after_first = store.agent_run_counts("2026-01-01T00:00:00+00:00")
+    assert after_first == AgentRunCounts(total=2, failed=1)

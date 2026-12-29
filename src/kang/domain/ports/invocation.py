@@ -20,7 +20,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Protocol
 
-__all__ = ["Invocation", "InvocationNotFound", "InvocationStore"]
+__all__ = ["AgentRunCounts", "Invocation", "InvocationNotFound", "InvocationStore"]
 
 INVOCATION_KINDS = ("command", "query")  # 'agent' joins at M7
 INVOCATION_OUTCOMES = ("ok", "failed", "degraded", "denied")
@@ -42,6 +42,14 @@ class Invocation:
     finished: str | None
     outcome: str | None
     manifest: str | None = None
+
+
+@dataclass(frozen=True)
+class AgentRunCounts:
+    """How many runs agents made, and how many of those failed."""
+
+    total: int
+    failed: int
 
 
 class InvocationNotFound(Exception):
@@ -85,4 +93,10 @@ class InvocationStore(Protocol):
         is the honest floor here, not the same shortcut restated —
         real cursor pagination remains open if this list ever needs to
         page past its first `limit` rows."""
+        ...
+
+    def agent_run_counts(self, started_after: str | None) -> AgentRunCounts:
+        """Invocations under an `agent:{id}` principal that started after the
+        given time, or all of them: the one-line agent summary of 09_UI §4
+        zone 3 (ADR-064 D4)."""
         ...

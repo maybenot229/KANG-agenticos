@@ -105,8 +105,9 @@ class Dispatcher:
     it. Only `composition.py`'s `_dispatch_query` (a new, separate
     caller) uses `query_handler_names`/`prepare_query`/`run_query_handler`/
     `finish_query`/`fail_query` below — `dispatch()` remains the sole
-    entry point for commands and for `system.health` (the one query op
-    excluded from read-pool routing; see ADR-036 D4's own note on why)."""
+    entry point for commands and for `system.health` and `digest.get`
+    (the two query ops excluded from read-pool routing; see
+    `query_routing._build_event_log_query_handlers` on why)."""
 
     def __init__(
         self,

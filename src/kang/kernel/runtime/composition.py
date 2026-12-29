@@ -88,7 +88,6 @@ from kang.api.operations import (
     make_plan_generate_handler,
     make_project_complete_handler,
     make_project_create_handler,
-    make_system_health_handler,
     make_task_complete_handler,
     make_task_create_handler,
 )
@@ -125,7 +124,11 @@ from kang.kernel.runtime.model_wiring import (
     build_router,
     make_chat_run,
 )
-from kang.kernel.runtime.query_routing import _build_query_handlers, _dispatch_query
+from kang.kernel.runtime.query_routing import (
+    _build_event_log_query_handlers,
+    _build_query_handlers,
+    _dispatch_query,
+)
 from kang.kernel.runtime.scheduler_wiring import (
     _SchedulerWiring,
     _tick_forever,
@@ -273,9 +276,9 @@ class _HandlerWiring:
 
 
 def _build_handlers(w: _HandlerWiring) -> dict:
-    """The operation name → handler table for commands, plus `system.health`
-    (12 §16's one query exception — see `query_routing._build_query_handlers`'s own
-    docstring for why). Plain construction, one entry per operation this
+    """The operation name → handler table for commands, plus the two
+    queries that read `eventlog.db` (`query_routing._build_event_log_query_handlers`
+    says why). Plain construction, one entry per operation this
     module doesn't route to the read pool — the registry is the contract,
     this is its wiring. Every *other* query operation's wiring lives in
     `query_routing._build_query_handlers` instead (ADR-036 D4, resumed)."""
@@ -307,9 +310,7 @@ def _build_handlers(w: _HandlerWiring) -> dict:
                 device_id=w.device_id,
             )
         ),
-        "system.health": make_system_health_handler(
-            w.stores.job_store, w.stores.kill_switch, w.backups, w.clock
-        ),
+        **_build_event_log_query_handlers(w),
         "backup.snapshot": make_backup_snapshot_handler(w.backups, w.clock),
         "backup.verify": make_backup_verify_handler(w.backups, w.clock),
         "backup.offsite_check": make_backup_offsite_check_handler(
@@ -464,6 +465,7 @@ class _BusWiring:
     engine: object
     bus: EventBus
     notification_store: object
+    event_log: SqliteEventLog  # ADR-064: digest.get reads it
 
 
 def _build_bus_wiring(kang_home, kang, events, clock, new_id, device_id) -> _BusWiring:
@@ -487,7 +489,11 @@ def _build_bus_wiring(kang_home, kang, events, clock, new_id, device_id) -> _Bus
     _wire_notifier(bus, notification_store, clock, new_id, device_id)
     bus.recover()  # startup reconciliation + delivery resume (§4.4)
     return _BusWiring(
-        audit=audit, engine=engine, bus=bus, notification_store=notification_store
+        audit=audit,
+        engine=engine,
+        bus=bus,
+        notification_store=notification_store,
+        event_log=event_log,
     )
 
 
@@ -723,7 +729,7 @@ async def serve(kang_home: Path, host: str = "127.0.0.1", port: int = 0) -> None
     Read-pool-routed query operations go through `query_routing.
     _dispatch_query` instead of `dispatch()`'s single write-executor
     submission — see that module's own docstring for what, and why
-    `system.health` is excluded.
+    `system.health` and `digest.get` are excluded.
 
     Runs the scheduler's boot catch-up (D014) before accepting requests,
     then keeps it live via `_tick_forever` (a supervised task, ADR-036 D2)
