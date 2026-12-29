@@ -8,6 +8,7 @@ the entity's first status transitions, publishing milestone.updated).
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any, Callable
 
 from kang.api.dispatch import Handler, HandlerContext
@@ -142,7 +143,12 @@ def _make_milestone_transition_handler(
                     principal=MILESTONES_PRINCIPAL,
                     correlation_id=context.correlation_id,
                     device_id=device_id,
-                    payload=milestone_event_payload(transitioned),
+                    # The revision the commit will write: recovery skips a
+                    # payload no newer than the row (EB-003), so the old one
+                    # would lose this change after a crash.
+                    payload=milestone_event_payload(
+                        replace(transitioned, revision=transitioned.revision + 1)
+                    ),
                     recovery_grade=True,
                     entity_refs=(
                         {"kind": "milestone", "id": transitioned.id},
