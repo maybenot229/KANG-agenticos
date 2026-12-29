@@ -7,15 +7,19 @@ Subclasses provide a ``store`` fixture wired to a ``clock`` (FakeClock).
 
 from __future__ import annotations
 
+from dataclasses import replace
+from datetime import timedelta
+
 import pytest
 
 from kang.adapters.fakes.clock import FakeClock
 from kang.domain.ports.task_store import (
     RevisionConflictError,
     Task,
+    TaskListPosition,
     TaskNotFoundError,
 )
-from kang.domain.tasks import TaskDraft, complete_task, create_task
+from kang.domain.tasks import TaskDraft, complete_task, create_task, defer_task
 
 DEVICE = "device-test"
 
@@ -82,3 +86,48 @@ class TaskStoreContract:
     def test_delete_unknown_id_raises_not_found(self, store, clock):
         with pytest.raises(TaskNotFoundError):
             store.delete("task-none", deleted_by="kang")
+
+    def test_plannable_returns_a_deferred_task_only_from_its_return_day(
+        self, store, clock
+    ):
+        """ADR-059 D3: hidden until the day, there on it, still there after."""
+        today = clock.now().date()
+        until = today + timedelta(days=3)
+        store.create(self._new_task(clock, "task-open"))
+        away = self._new_task(clock, "task-away")
+        store.create(away)
+        store.update(defer_task(away, until, today, clock))
+
+        def ids(day):
+            return [t.id for t in store.plannable(day.isoformat())]
+
+        assert ids(until - timedelta(days=1)) == ["task-open"]
+        assert ids(until) == ["task-away", "task-open"]
+        assert ids(until + timedelta(days=5)) == ["task-away", "task-open"]
+
+    def test_plannable_excludes_finished_and_dateless_deferred_tasks(
+        self, store, clock
+    ):
+        for status in ("done", "dropped", "deferred"):
+            task = replace(self._new_task(clock, f"task-{status}"), status=status)
+            store.create(task)
+        assert store.plannable("2099-01-01") == []
+
+    def test_list_unfinished_is_every_unfinished_task_last_changed_first(
+        self, store, clock
+    ):
+        """ADR-060 D3: a deferral is listed before its return day, and a
+        finished task is not listed."""
+        for name in ("task-a", "task-b", "task-c", "task-d"):
+            store.create(self._new_task(clock, name))
+        clock.advance(1.5)  # a fractional timestamp must still order as text
+        today = clock.now().date()
+        store.update(
+            defer_task(store.get("task-b"), today + timedelta(days=9), today, clock)
+        )
+        store.update(complete_task(store.get("task-c"), clock))
+
+        first = store.list_unfinished(2)
+        assert [t.id for t in first] == ["task-b", "task-d"]
+        after = TaskListPosition(first[-1].updated_at, first[-1].id)
+        assert [t.id for t in store.list_unfinished(2, after)] == ["task-a"]

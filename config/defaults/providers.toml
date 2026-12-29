@@ -27,19 +27,22 @@
 # inception and 03 §3 puts in Phase 2: ADR-055 wires Ollama for embeddings
 # below, and its adapter refuses text calls.
 
+# Model ids and prices checked against Anthropic's docs on 2026-12-27
+# (ADR-061 D5). Changing a model here also needs its price in
+# adapters/anthropic/provider.py: a model KANG has no price for is refused.
 [task_class.deep_reasoning]
 chain = [
-  { name = "anthropic", model = "claude-opus-4" },
+  { name = "anthropic", model = "claude-opus-5-6" },
 ]
 
 [task_class.routine]
 chain = [
-  { name = "anthropic", model = "claude-haiku-4" },
+  { name = "anthropic", model = "claude-haiku-5-5" },
 ]
 
 [task_class.classification]
 chain = [
-  { name = "anthropic", model = "claude-haiku-4" },
+  { name = "anthropic", model = "claude-haiku-5-5" },
 ]
 
 # ADR-054 D1/D2, ADR-055 D2 (2026-10-05): nomic-embed-text at 768, via the
@@ -65,11 +68,11 @@ failure_threshold = 3
 cooldown_s = 60.0
 
 [budget]
-# AG-008's already-accepted hierarchy (05_AGENTS §12). Read into
-# ProvidersConfig's schema from this slice forward; NOT YET enforced —
-# ADR-038 D4 names this explicitly as its own deferred slice (RESERVED,
-# trigger: a real caller exists to generate real spend to threshold
-# against). Present now so the shape is right when enforcement lands.
+# AG-008's hierarchy (05_AGENTS §12), enforced before every paid call
+# (ADR-061). US dollars per calendar month, UTC. A call is refused when its
+# worst-case cost could pass either cap, so chat (deep_reasoning) stops at
+# its own cap below, before the monthly one. Without monthly_cap_usd no paid
+# call is made at all. Read at startup: restart KANG after an edit.
 monthly_cap_usd = 50.0
 
 [budget.per_task_class_cap_usd]

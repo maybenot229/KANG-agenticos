@@ -1,4 +1,5 @@
-"""The write-executor and read-pool DB-001 specifies (ADR-036 Slice 1/D3).
+"""The write-executor and read-pool DB-001 specifies (ADR-036 Slice 1/D3),
+and the model lane beside them (ADR-063).
 
 Layer: adapters/sqlite (the only home of SQL — DB-002; this module owns no
 SQL itself, only the connections callers run SQL against).
@@ -51,9 +52,49 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from typing import TypeVar
 
-__all__ = ["ReadPool", "WriteExecutor"]
+__all__ = [
+    "ModelLane",
+    "ReadPool",
+    "RunOnWriter",
+    "WriteExecutor",
+    "bind_to_writer",
+    "run_inline",
+]
 
 T = TypeVar("T")
+
+# Runs one callable where the write connection lives and returns its result
+# (ADR-063). `WriteExecutor.run_blocking` in a served Core; `run_inline` when
+# the caller built the Core on its own thread and is therefore the owner.
+RunOnWriter = Callable[[Callable[[], T]], T]
+
+
+def run_inline(fn: Callable[[], T]) -> T:
+    return fn()
+
+
+class _BoundToWriter:
+    """A store whose every method runs through `RunOnWriter` (ADR-063 D2).
+    Each call is its own queue entry, so each stays the one transaction it
+    already was; nothing spans two calls."""
+
+    def __init__(self, store: object, run: RunOnWriter) -> None:
+        self._store = store
+        self._run = run
+
+    def __getattr__(self, name: str) -> Callable[..., object]:
+        method = getattr(self._store, name)
+
+        def on_writer(*args, **kwargs):
+            return self._run(lambda: method(*args, **kwargs))
+
+        return on_writer
+
+
+def bind_to_writer(store: T, run: RunOnWriter) -> T:
+    """`store`, usable from the model lane as well as the writer."""
+    return _BoundToWriter(store, run)  # type: ignore[return-value]
+
 
 READ_POOL_SIZE = 4  # DB-001's own stated default
 
@@ -74,9 +115,15 @@ class WriteExecutor:
     def __init__(self, connect: Callable[[], object]) -> None:
         self._connect = connect
         self._executor = ThreadPoolExecutor(
-            max_workers=1, thread_name_prefix="kang-write"
+            max_workers=1,
+            thread_name_prefix="kang-write",
+            initializer=self._note_worker,
         )
         self._conn: object | None = None
+        self._worker_ident: int | None = None
+
+    def _note_worker(self) -> None:
+        self._worker_ident = threading.get_ident()
 
     async def start(self) -> object:
         """Open the owned value, on the worker thread, before any work is
@@ -94,6 +141,15 @@ class WriteExecutor:
         single worker, so submission order is run order."""
         loop = asyncio.get_running_loop()
         return await loop.run_in_executor(self._executor, fn, self._conn)
+
+    def run_blocking(self, fn: Callable[[], T]) -> T:
+        """`RunOnWriter` for a served Core (ADR-063): run `fn` on the worker
+        and block the calling thread for its result. A call already on the
+        worker runs directly — queueing it would wait on itself. Never call
+        this from the event loop, which must not block."""
+        if threading.get_ident() == self._worker_ident:
+            return fn()
+        return self._executor.submit(fn).result()
 
     async def stop(self) -> None:
         """Shut the worker down. See the module docstring's own note on
@@ -153,5 +209,30 @@ class ReadPool:
         """See `WriteExecutor.stop`'s own note: this one-off wait has no
         connection/thread-affinity requirement, so it is fine to run on
         the shared default pool rather than this class's own workers."""
+        loop = asyncio.get_running_loop()
+        await loop.run_in_executor(None, self._executor.shutdown, True)
+
+
+class ModelLane:
+    """The one thread a model-calling command waits on (ADR-063), so the
+    writer stays free. It owns no connection: the command reaches its stores
+    through `RunOnWriter`.
+
+    One worker, on purpose. The budget gate (AG-008) checks spend and then
+    calls the provider, which is only safe if no other paid call can start in
+    between. A second worker would need a reservation in the gate first.
+    """
+
+    def __init__(self) -> None:
+        self._executor = ThreadPoolExecutor(
+            max_workers=1, thread_name_prefix="kang-model"
+        )
+
+    async def submit(self, fn: Callable[[], T]) -> T:
+        return await asyncio.get_running_loop().run_in_executor(self._executor, fn)
+
+    async def stop(self) -> None:
+        """Wait for the command in flight. Must finish before the write
+        executor stops, because that command still has rows to write."""
         loop = asyncio.get_running_loop()
         await loop.run_in_executor(None, self._executor.shutdown, True)

@@ -15,18 +15,18 @@ three-phase split, the per-call query-handler-construction finding),
 write-executor and read pool, never redefines them).
 
 `composition.py`'s `_build_core_locked` calls `_build_query_handlers`
-and `serve` calls `_dispatch_query` exactly as they called their own
-private functions before the split — the public seam (`build_core`,
-`serve`) is unchanged, per ADR-023's own precedent.
+and `serve` builds its dispatch with `_make_dispatch` (ADR-063),
+so which executor an operation runs on is decided in one place.
 """
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 
 from kang.adapters.sqlite.candidate_queue_store import SqliteCandidateQueueStore
 from kang.adapters.sqlite.competition_store import SqliteCompetitionStore
-from kang.adapters.sqlite.connection_pool import ReadPool, WriteExecutor
+from kang.adapters.sqlite.connection_pool import ModelLane, ReadPool, WriteExecutor
 from kang.adapters.sqlite.conversation_store import SqliteConversationStore
 from kang.adapters.sqlite.deadline_store import SqliteDeadlineStore
 from kang.adapters.sqlite.goal_store import SqliteGoalStore
@@ -43,6 +43,7 @@ from kang.api.operations import (
     make_competition_list_handler,
     make_conversation_list_handler,
     make_deadline_list_handler,
+    make_digest_get_handler,
     make_explain_invocation_handler,
     make_explain_stub_handler,
     make_goal_list_handler,
@@ -53,13 +54,20 @@ from kang.api.operations import (
     make_permission_list_handler,
     make_project_list_handler,
     make_registry_get_handler,
+    make_system_health_handler,
     make_task_get_handler,
+    make_task_list_handler,
 )
 
 if TYPE_CHECKING:  # avoids a runtime cycle with composition.py (ADR-037)
     from kang.kernel.runtime.composition import Core, _HandlerWiring
 
-__all__ = ["_build_query_handlers", "_dispatch_query"]
+__all__ = [
+    "_build_event_log_query_handlers",
+    "_build_query_handlers",
+    "_dispatch_query",
+    "_make_dispatch",
+]
 
 
 def _build_query_handlers(w: "_HandlerWiring") -> dict:
@@ -75,15 +83,15 @@ def _build_query_handlers(w: "_HandlerWiring") -> dict:
     per-call reconstruction; the permission engine holds in-memory
     grants loaded once at boot, no connection at all.
 
-    `system.health` is the one query operation NOT here (see
-    `composition.py`'s `_build_handlers` instead): its `backups`
-    dependency (`SqliteBackupService`) needs both `kang.db` AND
-    `events/eventlog.db`, and `ReadPool` opens only one connection type
-    per worker today — a gap named, not silently worked around."""
+    `system.health` and `digest.get` are the two query operations NOT
+    here (see `_build_event_log_query_handlers`)."""
     return {
         "registry.get": lambda conn: make_registry_get_handler(),
         "permission.list": lambda conn: make_permission_list_handler(w.wiring.engine),
         "task.get": lambda conn: make_task_get_handler(SqliteTaskStore(conn, w.clock)),
+        "task.list": lambda conn: make_task_list_handler(
+            SqliteTaskStore(conn, w.clock)
+        ),
         "deadline.list": lambda conn: make_deadline_list_handler(
             SqliteDeadlineStore(conn, w.clock)
         ),
@@ -114,6 +122,22 @@ def _build_query_handlers(w: "_HandlerWiring") -> dict:
     }
 
 
+def _build_event_log_query_handlers(w: "_HandlerWiring") -> dict:
+    """The two queries that run on the write-executor, not the read pool.
+    `system.health`'s `backups` dependency (`SqliteBackupService`) and
+    `digest.get` (ADR-064) both need `kang.db` AND `events/eventlog.db`, and
+    `ReadPool` opens only one connection type per worker today — a gap
+    named, not silently worked around."""
+    return {
+        "system.health": make_system_health_handler(
+            w.stores.job_store, w.stores.kill_switch, w.backups, w.clock
+        ),
+        "digest.get": make_digest_get_handler(
+            w.wiring.event_log, w.stores.invocations, w.clock
+        ),
+    }
+
+
 def _build_query_project_cluster_handlers(w: "_HandlerWiring") -> dict:
     """project/competition/milestone/goal `.list` — the read-pool-routed
     mirror of `composition.py`'s `_build_project_cluster_handlers` (11 §4
@@ -132,6 +156,34 @@ def _build_query_project_cluster_handlers(w: "_HandlerWiring") -> dict:
             SqliteGoalStore(conn, w.clock)
         ),
     }
+
+
+# ADR-063: commands that wait on a paid model call. `memory.search` and the
+# embedding job also call a model, but a local one, and stay on the writer
+# (ADR-056 D7).
+MODEL_LANE_OPERATIONS = frozenset({"chat.send"})
+
+
+def _make_dispatch(
+    core: "Core",
+    write_executor: WriteExecutor,
+    read_pool: ReadPool,
+    model_lane: ModelLane,
+) -> Callable[[ApiRequest], Awaitable[dict]]:
+    """Where each operation runs: queries in three hops (below), a command
+    that waits on a model in the model lane, every other command as one
+    write-executor submission (ADR-036 D4)."""
+
+    async def dispatch(request: ApiRequest) -> dict:
+        if request.operation in core.dispatcher.query_handler_names:
+            return await _dispatch_query(core, request, write_executor, read_pool)
+        if request.operation in MODEL_LANE_OPERATIONS:
+            return await model_lane.submit(lambda: core.dispatcher.dispatch(request))
+        return await write_executor.submit(
+            lambda core: core.dispatcher.dispatch(request)
+        )
+
+    return dispatch
 
 
 async def _dispatch_query(

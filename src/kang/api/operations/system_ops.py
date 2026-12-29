@@ -50,8 +50,8 @@ _SCOPE_CONSEQUENCES: dict[str, str] = {
         "Can create or modify tasks and stamp plan dates, within "
         "whatever operations it triggers allow."
     ),
-    "task.write": "Can create tasks.",
-    "task.read": "Can read tasks by id.",
+    "task.write": "Can create, edit, defer and complete tasks.",
+    "task.read": "Can read tasks.",
     "deadlines.set": "Can create tracked deadlines.",
     "deadlines.read": "Can read the list of currently tracked deadlines.",
     "deadlines.mark_alerted": (

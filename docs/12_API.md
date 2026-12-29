@@ -4,7 +4,7 @@
 **Version:** 0.1
 **Author:** Kang, with Claude (Founding Architect)
 **Status:** Normative — the definitive contract between the Core and every client, forever; changes require an ADR
-**Last updated:** 2026-10-07 (ADR-058: dated note at §12 — chat manifests); 2026-10-06 (ADR-056: dated note at §10 — `memory.search`); 2026-10-05 (ADR-055: dated note at §10 — `memory.embed`); 2026-09-24 (ADR-053: dated note at §10 — the record lifecycle and deletion covenant, and `memory.restore` vs. `memory.restore_from_snapshot`; ADR-052: dated note at §10 — `memory.edit_approve` may set `trust_tier`; ADR-051: dated note at §10 — which memory operations exist)
+**Last updated:** 2026-12-27 (ADR-063: API-007's exception — chat waits on the model lane); 2026-10-07 (ADR-058: dated note at §12 — chat manifests); 2026-10-06 (ADR-056: dated note at §10 — `memory.search`); 2026-10-05 (ADR-055: dated note at §10 — `memory.embed`); 2026-09-24 (ADR-053: dated note at §10 — the record lifecycle and deletion covenant, and `memory.restore` vs. `memory.restore_from_snapshot`; ADR-052: dated note at §10 — `memory.edit_approve` may set `trust_tier`; ADR-051: dated note at §10 — which memory operations exist)
 **Upstream (binding):** all prior documents; especially `04_ARCHITECTURE.md` (D002), `05_AGENTS.md`, `06_MEMORY.md`, `07_DATABASE.md`, `08_PLUGIN_SYSTEM.md`, `09_UI_DESIGN.md` (UI-P1), `10_SECURITY.md`
 **Downstream:** every frontend, CLI, plugin SDK, sidecar, and future client ever written.
 
@@ -102,7 +102,7 @@ flowchart LR
 
 **Why.** 09_UI §14's task cards (a UI label, deliberately unrenamed — ADR-029 D4), cancellability (AG-007: cancel is `invocation.cancel`, a command), crash-survivability (the state persists as `invocation` rows), and headless clients (CLI, scheduler) all require work-as-resource.
 
-**Dated exception (ADR-044, 2026-09-16):** `chat.send` blocks synchronously for one real model call, bounded by the chat agent's own `timeout_s` (60s) — no `invocation_id`, no event-channel streaming. Argued explicitly, not a silent violation: the general async invocation-resource mechanism this decision describes has never been built for *any* operation yet (every operation today, cognitive or not, already executes synchronously within one `dispatch()` call, just off the request thread via the write-executor, ADR-036); building it generically was judged separate, larger work, not something to bolt on as a side effect of chat's own first cognitive call. See `docs/adr/044-basic-chat-agent.md` D6 for the full argument.
+**Dated exception (ADR-044, 2026-09-16):** `chat.send` blocks synchronously for one real model call, bounded by the chat agent's own `timeout_s` (60s) — no `invocation_id`, no event-channel streaming. Argued explicitly, not a silent violation: the general async invocation-resource mechanism this decision describes has never been built for *any* operation yet (every operation today, cognitive or not, already executes synchronously within one `dispatch()` call, just off the request thread via the write-executor, ADR-036); building it generically was judged separate, larger work, not something to bolt on as a side effect of chat's own first cognitive call. See `docs/adr/044-basic-chat-agent.md` D6 for the full argument. **2026-12-27 (ADR-063, proposed):** the wait now happens on the model lane, so it blocks that one request and not the Core.
 
 ### API-008 — Cursor pagination only; deterministic order
 
@@ -135,6 +135,7 @@ Commands additionally guarantee: transactional execution (DB-003 — the respons
 - Delivery to connected clients is at-least-once with client-side dedup by `event_id`; disconnected clients MAY resume from a cursor (`after event_id`) within the event-log retention window (90 days, D006) — the UI's "what changed?" zone is literally this resume.
 - The event vocabulary is the bus vocabulary (D006, 08_PLUGIN Appendix D) — the API adds no second event language. Plugin subscribers receive only the plugin-visible subset; sensitive-context events are filtered per principal (08_PLUGIN Appendix D rule).
 - Events are **facts, not commands**: receiving an event grants no authority and demands no action (SEC-002's spirit applied to clients).
+- **Dated note (2026-12-27, ADR-064).** The event channel is not built. The "what changed?" resume is served by the query `digest.get`, which takes the last seen `event_id` and returns new and finished items, never payloads.
 
 | Field | Type | Semantics |
 |---|---|---|
@@ -162,6 +163,8 @@ Commands additionally guarantee: transactional execution (DB-003 — the respons
 
 Verb `get`/`list`/`search`, side-effect-free: `task.list`, `plan.get {date}`, `memory.search` (Kang-facing hybrid, 06_MEMORY Part X), `memory.get`, `link.neighborhood {node, depth≤2}`, `invocation.get`, `audit.list`, `ledger.get`, `health.get`, `registry.get` (§16)… Queries respect scopes identically to commands (a plugin without `memory.read:{view}` gets `permission_denied` on `memory.search` over that view). Query results carry the store snapshot timestamp where staleness matters (assembler parity, AG-009).
 
+**Dated note (2026-12-28, ADR-060).** `task.list {limit?, cursor?}` is built: every unfinished task, deferred ones included, in API-008's default order. It is the first list with API-008's cursor; the older lists do not have one yet.
+
 ## 9. Streaming
 
 Streaming output (chat tokens, invocation progress, log tails) rides the event channel as ordered chunk events under the operation's `correlation_id`, terminated by an outcome event. Streams are cancellable (`invocation.cancel`); a dropped client reconnects and resumes by cursor or re-queries the finished resource — **no output exists only in flight** (crash-survivability: the outcome is always also a resource).
@@ -188,6 +191,8 @@ Streaming output (chat tokens, invocation progress, log tails) rides the event c
 ## 11. Planning, Agent, Plugin APIs (contract highlights)
 
 - `plan.get {date}` (P0-deterministic: MUST succeed offline/model-less), `plan.adapt {changes}`, `plan.review.submit` (evening/weekly flows), `quest.complete/defer`.
+  **Dated note (2026-12-27, ADR-059):** built as `task.complete` and `task.defer {id, until?}`; a quest is a task the Planner chose, and the task entity owns its transitions. `until` omitted means tomorrow in Kang's timezone.
+  **Dated note (2026-12-28, ADR-060):** a task is edited with `task.update {id, expected_revision, title?, priority?, due?, notes?}`. A field left out is unchanged; null clears `due` or `notes`; status moves only through a transition.
 - `agent.invoke {agent, input}` / `pipeline.run {pipeline, input}` → invocation resources; admission, permissions, budgets all downstream (the API adds nothing and removes nothing from 05_AGENTS semantics).
 - `job.list/get`, `job.enable/disable` (consequential for core jobs), `job.run_now {job}` (respects windows unless Kang overrides — override is itself the confirmation).
 - Plugin lifecycle: `plugin.validate/install/grant/enable/disable/remove` mapping 1:1 to the 08_PLUGIN state machine, install/enable/remove consequential.

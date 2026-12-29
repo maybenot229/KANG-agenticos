@@ -162,6 +162,16 @@ class TestSelection:
         plan = build_plan(_inputs(tasks=tasks))
         assert [t.id for t in plan.quests] == ["task-0004"]
 
+    def test_a_deferred_task_is_eligible_from_its_return_day(self):
+        """ADR-059 D3: before the day it stays out, from it on it is in."""
+        tasks = (
+            _task(1, status="deferred", plan_date="2026-03-03"),  # tomorrow
+            _task(2, status="deferred", plan_date=DAY),
+            _task(3, status="deferred", plan_date="2026-02-20"),  # overdue return
+        )
+        plan = build_plan(_inputs(tasks=tasks))
+        assert [t.id for t in plan.quests] == ["task-0002", "task-0003"]
+
     def test_workload_sums_only_the_chosen_quests(self):
         tasks = tuple(_task(i, estimate_min=10) for i in range(MAX_QUESTS + 2))
         plan = build_plan(_inputs(tasks=tasks))

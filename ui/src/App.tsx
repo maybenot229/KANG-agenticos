@@ -177,7 +177,7 @@ export default function App() {
               />
             </div>
             <div className="dashboard__zone-3">
-              <WhatChanged />
+              <WhatChanged onOpenSystem={() => setLocation("System")} />
             </div>
             <div className="dashboard__zone-4">
               <Opportunities />

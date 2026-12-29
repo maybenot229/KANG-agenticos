@@ -52,6 +52,8 @@ class FakeModelProvider:
         self._default_error = error
         self._queue: list[ModelResult | Exception] = []
         self.calls: list[tuple[TaskSpec, str, str, Any]] = []
+        # ADR-061 D2: 0.0 = a free provider, None = a model with no price.
+        self.worst_case_usd: float | None = 0.0
         # ADR-055 D1: `embed`'s own knobs — the dimension it answers in, an
         # optional model to echo instead of the one asked for (a provider
         # serving the wrong model), and queued failures.
@@ -63,6 +65,9 @@ class FakeModelProvider:
     def queue(self, outcome: ModelResult | Exception) -> None:
         """Schedule the next call's outcome — consumed in FIFO order."""
         self._queue.append(outcome)
+
+    def worst_case_cost_usd(self, model: str, input_text: str) -> float | None:
+        return self.worst_case_usd
 
     def call(
         self, spec: TaskSpec, model: str, prompt: str, response_schema: Any = None
@@ -108,3 +113,10 @@ class FakeModelCallStore:
 
     def record(self, call: ModelCall) -> None:
         self.calls.append(call)
+
+    def spent_since(self, since: str) -> dict[str, float]:
+        spent: dict[str, float] = {}
+        for call in self.calls:
+            if call.at >= since:
+                spent[call.task_class] = spent.get(call.task_class, 0.0) + call.cost_usd
+        return spent

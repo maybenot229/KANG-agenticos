@@ -332,6 +332,8 @@ Binding to D014; agent-specific rules:
 - **Batching:** monitors batch classification calls (N items per call where the task allows); embedding jobs batch by design (07_DATABASE §8).
 - Every call lands in `model_call` (cost ledger); the health panel shows spend vs. caps daily.
 
+**Dated note (2026-12-27, ADR-061, proposed).** Built: the monthly cap, the per-task-class caps, and the 95% rung (user-sync = `latency_tolerance="interactive"`), checked by the Router before every paid call against the ledger plus the call's worst-case cost. The month is the UTC calendar month. A budget refusal degrades: chat answers with one sentence naming the limit, marked `degraded`. Not built, each with its trigger in ADR-061 D6: the 80% confirmation rung, the emergency reserve (so 100% is a hard stop), per-invocation call caps, the Orchestrator's precheck, and spend on the health panel.
+
 **Why hierarchical + reserve.** Flat budgets fail in both directions: too tight starves the mission-critical, too loose normalizes waste. The reserve encodes the priority order (deadlines > everything) in money, where it is unambiguous.
 
 **Alternatives.** Unlimited-with-monitoring (rejected: monitoring without enforcement is a graph of regret); per-agent budgets (rejected as primary: agents vary wildly by month — task classes are the stable unit; per-agent *alerting* exists in metrics).

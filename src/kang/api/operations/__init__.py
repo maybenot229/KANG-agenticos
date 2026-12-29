@@ -46,6 +46,7 @@ from kang.api.operations.deadline_ops import (
     make_deadline_list_handler,
     make_deadline_sweep_handler,
 )
+from kang.api.operations.digest_ops import make_digest_get_handler
 from kang.api.operations.embedding_ops import (
     MemoryEmbedDeps,
     make_memory_embed_handler,
@@ -117,9 +118,13 @@ from kang.api.operations.system_ops import (
 )
 from kang.api.operations.task_ops import (
     TASKS_PRINCIPAL,
+    make_task_command_handlers,
     make_task_complete_handler,
     make_task_create_handler,
+    make_task_defer_handler,
     make_task_get_handler,
+    make_task_list_handler,
+    make_task_update_handler,
 )
 
 __all__ = [
@@ -156,6 +161,7 @@ __all__ = [
     "make_deadline_create_handler",
     "make_deadline_list_handler",
     "make_deadline_sweep_handler",
+    "make_digest_get_handler",
     "make_explain_invocation_handler",
     "make_explain_stub_handler",
     "make_goal_achieve_handler",
@@ -186,8 +192,12 @@ __all__ = [
     "make_project_list_handler",
     "make_registry_get_handler",
     "make_system_health_handler",
+    "make_task_command_handlers",
     "make_task_complete_handler",
     "make_task_create_handler",
+    "make_task_defer_handler",
     "make_task_get_handler",
+    "make_task_list_handler",
+    "make_task_update_handler",
     "require_confirmation",
 ]

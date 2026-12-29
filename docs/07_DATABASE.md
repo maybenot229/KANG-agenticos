@@ -346,7 +346,8 @@ CREATE TABLE task (
   status TEXT NOT NULL DEFAULT 'open' CHECK (status IN
     ('open','scheduled','done','deferred','dropped')),
   priority INTEGER NOT NULL DEFAULT 3 CHECK (priority BETWEEN 1 AND 5),
-  due TEXT, plan_date TEXT,          -- date scheduled into a daily plan
+  due TEXT, plan_date TEXT,          -- date scheduled into a daily plan; on a
+                                     -- 'deferred' row, the day it returns (ADR-059, 2026-12-27)
   estimate_min INTEGER, actual_min INTEGER,   -- calibration data (lessons!)
   completed_at TEXT,
   created_at TEXT NOT NULL, updated_at TEXT NOT NULL,

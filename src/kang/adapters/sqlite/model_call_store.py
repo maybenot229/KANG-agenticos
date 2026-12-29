@@ -49,3 +49,11 @@ class SqliteModelCallStore:
             if self._conn.in_transaction:
                 self._conn.execute("ROLLBACK")
             raise
+
+    def spent_since(self, since: str) -> dict[str, float]:
+        rows = self._conn.execute(
+            "SELECT task_class, SUM(cost_usd) FROM model_call "
+            "WHERE at >= ? GROUP BY task_class",
+            (since,),
+        ).fetchall()
+        return {task_class: float(total) for task_class, total in rows}

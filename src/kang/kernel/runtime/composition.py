@@ -27,7 +27,6 @@ from pathlib import Path
 
 from aiohttp import web
 
-from kang.adapters.config.backup_config import load_external_backup_marker
 from kang.adapters.config.permissions_loader import (
     KANG_ONLY_GRANTS,
     GrantLoadError,
@@ -43,7 +42,14 @@ from kang.adapters.sqlite.backup_service import SqliteBackupService
 from kang.adapters.sqlite.calendar_store import SqliteCalendarStore
 from kang.adapters.sqlite.competition_store import SqliteCompetitionStore
 from kang.adapters.sqlite.connection import open_connection, open_read_only_connection
-from kang.adapters.sqlite.connection_pool import ReadPool, WriteExecutor
+from kang.adapters.sqlite.connection_pool import (
+    ModelLane,
+    ReadPool,
+    RunOnWriter,
+    WriteExecutor,
+    bind_to_writer,
+    run_inline,
+)
 from kang.adapters.sqlite.conversation_store import SqliteConversationStore
 from kang.adapters.sqlite.deadline_store import SqliteDeadlineStore
 from kang.adapters.sqlite.goal_store import SqliteGoalStore
@@ -58,7 +64,7 @@ from kang.adapters.sqlite.project_store import SqliteProjectStore
 from kang.adapters.sqlite.recovery import SqliteRecoveryApplier
 from kang.adapters.sqlite.session_store import SqliteSessionStore
 from kang.adapters.sqlite.task_store import SqliteTaskStore
-from kang.api.dispatch import ApiRequest, Dispatcher, DispatcherDeps
+from kang.api.dispatch import Dispatcher, DispatcherDeps
 from kang.api.http_binding import make_app
 from kang.api.operations import (
     ConfirmationDeps,
@@ -88,9 +94,7 @@ from kang.api.operations import (
     make_plan_generate_handler,
     make_project_complete_handler,
     make_project_create_handler,
-    make_system_health_handler,
-    make_task_complete_handler,
-    make_task_create_handler,
+    make_task_command_handlers,
 )
 from kang.api.operations.memory_ops import make_memory_handlers
 from kang.api.registry import OPERATIONS
@@ -125,11 +129,17 @@ from kang.kernel.runtime.model_wiring import (
     build_router,
     make_chat_run,
 )
-from kang.kernel.runtime.query_routing import _build_query_handlers, _dispatch_query
+from kang.kernel.runtime.query_routing import (
+    _build_event_log_query_handlers,
+    _build_query_handlers,
+    _make_dispatch,
+)
 from kang.kernel.runtime.scheduler_wiring import (
+    _build_backup_service,
     _SchedulerWiring,
     _tick_forever,
     _wire_scheduler,
+    make_planning_day,
 )
 from kang.kernel.runtime.sleeper import RealSleeper
 from kang.kernel.runtime.supervised_task import create_supervised_task
@@ -262,6 +272,7 @@ class _HandlerWiring:
     clock: object
     new_id: object
     device_id: str
+    today: object  # ADR-059 D4: Kang's local day
     stores: _Stores  # ADR-053: nested, not flattened (11 §4's size lint)
     wiring: _BusWiring  # ADR-053: same reasoning, same fix
     backups: object
@@ -270,22 +281,19 @@ class _HandlerWiring:
     sessions: object  # ADR-044: chat.send's own agent:chat session mint
     conversations: ConversationStore  # ADR-046: chat.send's own history
     memory: MemoryDeps  # ADR-051 (.ops)/ADR-053 D3 (.lifecycle)
+    run_on_writer: RunOnWriter  # ADR-063: chat.send runs on the model lane
 
 
 def _build_handlers(w: _HandlerWiring) -> dict:
-    """The operation name → handler table for commands, plus `system.health`
-    (12 §16's one query exception — see `query_routing._build_query_handlers`'s own
-    docstring for why). Plain construction, one entry per operation this
+    """The operation name → handler table for commands, plus the two
+    queries that read `eventlog.db` (`query_routing._build_event_log_query_handlers`
+    says why). Plain construction, one entry per operation this
     module doesn't route to the read pool — the registry is the contract,
     this is its wiring. Every *other* query operation's wiring lives in
     `query_routing._build_query_handlers` instead (ADR-036 D4, resumed)."""
+    task = (w.wiring.bus, w.stores.task_store, w.clock, w.new_id, w.device_id)
     return {
-        "task.create": make_task_create_handler(
-            w.wiring.bus, w.stores.task_store, w.clock, w.new_id, w.device_id
-        ),
-        "task.complete": make_task_complete_handler(
-            w.wiring.bus, w.stores.task_store, w.clock, w.new_id, w.device_id
-        ),
+        **make_task_command_handlers(*task, w.today),
         "deadline.create": make_deadline_create_handler(
             w.wiring.bus, w.stores.deadline_store, w.clock, w.new_id, w.device_id
         ),
@@ -305,11 +313,10 @@ def _build_handlers(w: _HandlerWiring) -> dict:
                 clock=w.clock,
                 new_id=w.new_id,
                 device_id=w.device_id,
+                today=w.today,
             )
         ),
-        "system.health": make_system_health_handler(
-            w.stores.job_store, w.stores.kill_switch, w.backups, w.clock
-        ),
+        **_build_event_log_query_handlers(w),
         "backup.snapshot": make_backup_snapshot_handler(w.backups, w.clock),
         "backup.verify": make_backup_verify_handler(w.backups, w.clock),
         "backup.offsite_check": make_backup_offsite_check_handler(
@@ -327,6 +334,7 @@ def _build_handlers(w: _HandlerWiring) -> dict:
                     clock=w.clock,
                     assembler=w.memory.assembler,
                     invocations=w.stores.invocations,
+                    run_on_writer=w.run_on_writer,
                 )
             )
         ),
@@ -464,6 +472,7 @@ class _BusWiring:
     engine: object
     bus: EventBus
     notification_store: object
+    event_log: SqliteEventLog  # ADR-064: digest.get reads it
 
 
 def _build_bus_wiring(kang_home, kang, events, clock, new_id, device_id) -> _BusWiring:
@@ -487,11 +496,19 @@ def _build_bus_wiring(kang_home, kang, events, clock, new_id, device_id) -> _Bus
     _wire_notifier(bus, notification_store, clock, new_id, device_id)
     bus.recover()  # startup reconciliation + delivery resume (§4.4)
     return _BusWiring(
-        audit=audit, engine=engine, bus=bus, notification_store=notification_store
+        audit=audit,
+        engine=engine,
+        bus=bus,
+        notification_store=notification_store,
+        event_log=event_log,
     )
 
 
-def build_core(kang_home: Path, device_id: str = "device-local") -> Core:
+def build_core(
+    kang_home: Path,
+    device_id: str = "device-local",
+    run_on_writer: RunOnWriter = run_inline,
+) -> Core:
     kang_home.mkdir(parents=True, exist_ok=True)
 
     # ADR-008 Part A2: taken before any other resource (kang.db, the
@@ -504,33 +521,10 @@ def build_core(kang_home: Path, device_id: str = "device-local") -> Core:
     startup_lock = FileStartupLock(kang_home / "core.lock")
     startup_lock.acquire()
     try:
-        return _build_core_locked(kang_home, device_id, startup_lock)
+        return _build_core_locked(kang_home, device_id, startup_lock, run_on_writer)
     except Exception:
         startup_lock.release()
         raise
-
-
-def _build_backup_service(kang, events, kang_home: Path, clock) -> SqliteBackupService:
-    """ADR-031: both connections injected, never opened here — DB-001
-    keeps the write connection thread-confined, and a snapshot must not
-    smuggle in a second one. ADR-034: the marker path is resolved once
-    here, tolerant of an absent or malformed `[backup]` section (never
-    raises) — deliberately NOT gated behind `kang.toml` loading
-    successfully overall, since this key is independently optional
-    within an otherwise-valid file (see `backup_config.py`'s own
-    docstring for why this differs from `load_planner_triggers`).
-    Extracted from `_build_core_locked` purely to keep that function
-    under the size lint's line limit (11 §4) — not a domain concept of
-    its own."""
-    return SqliteBackupService(
-        kang,
-        events,
-        kang_home,
-        clock,
-        external_backup_marker=load_external_backup_marker(
-            kang_home / "config" / "kang.toml"
-        ),
-    )
 
 
 @dataclass(frozen=True)
@@ -549,9 +543,12 @@ class _CoreMaterials:
     wiring: _BusWiring
     stores: _Stores
     backup_service: SqliteBackupService
+    run_on_writer: RunOnWriter
 
 
-def _build_core_materials(kang_home: Path, device_id: str) -> _CoreMaterials:
+def _build_core_materials(
+    kang_home: Path, device_id: str, run_on_writer: RunOnWriter
+) -> _CoreMaterials:
     """What `_build_core_locked` used to build inline — split out purely
     to keep that function under the size lint's line limit (11 §4)."""
     clock = SystemClock()
@@ -568,21 +565,25 @@ def _build_core_materials(kang_home: Path, device_id: str) -> _CoreMaterials:
         kang=kang,
         events=events,
         agent_registry=build_agent_registry(AGENT_DEFINITIONS_DIR),
-        router=build_router(kang_home, kang, clock),
+        router=build_router(kang_home, kang, clock, run_on_writer),
         sessions=SqliteSessionStore(kang),
         conversations=SqliteConversationStore(kang),
         wiring=_build_bus_wiring(kang_home, kang, events, clock, new_id, device_id),
         stores=_build_stores(kang, clock),
         backup_service=_build_backup_service(kang, events, kang_home, clock),
+        run_on_writer=run_on_writer,
     )
 
 
 def _build_core_locked(
-    kang_home: Path, device_id: str, startup_lock: FileStartupLock
+    kang_home: Path,
+    device_id: str,
+    startup_lock: FileStartupLock,
+    run_on_writer: RunOnWriter,
 ) -> Core:
     """The rest of `build_core`, run only once the startup lock is held —
     split out so its own exceptions can be caught by name in one place."""
-    m = _build_core_materials(kang_home, device_id)
+    m = _build_core_materials(kang_home, device_id, run_on_writer)
     memory_deps = build_memory_deps(
         MemoryWiringInputs(
             kang_home=kang_home,
@@ -603,6 +604,7 @@ def _build_core_locked(
         clock=m.clock,
         new_id=m.new_id,
         device_id=device_id,
+        today=make_planning_day(kang_home, m.clock),
         stores=m.stores,
         wiring=m.wiring,
         backups=m.backup_service,
@@ -611,14 +613,13 @@ def _build_core_locked(
         sessions=m.sessions,
         conversations=m.conversations,
         memory=memory_deps,
+        run_on_writer=m.run_on_writer,
     )
     handlers = _build_handlers(handler_wiring)
     query_handlers = _build_query_handlers(handler_wiring)
     dispatcher = Dispatcher(
         handlers,
-        _build_dispatcher_deps(
-            m.kang, m.wiring, m.stores, m.sessions, m.clock, m.new_id
-        ),
+        _build_dispatcher_deps(m),
         query_handlers=query_handlers,
     )
     return Core(
@@ -647,20 +648,18 @@ def _build_core_locked(
     )
 
 
-def _build_dispatcher_deps(
-    kang, wiring, stores, sessions, clock, new_id
-) -> DispatcherDeps:
-    """Split out of `_build_core_locked` purely to keep that function
-    under the size lint's line limit (11 §4), not a domain concept of
-    its own — plain construction, same as everything else here."""
+def _build_dispatcher_deps(m: _CoreMaterials) -> DispatcherDeps:
+    """Every store the pipeline touches is bound to the writer, because a
+    model-calling command is dispatched from the model lane (ADR-063)."""
+    run = m.run_on_writer
     return DispatcherDeps(
-        sessions=sessions,
-        permissions=wiring.engine,
-        idempotency=SqliteIdempotencyStore(kang),
-        invocations=stores.invocations,
-        audit=wiring.audit,
-        clock=clock,
-        new_id=new_id,
+        sessions=bind_to_writer(m.sessions, run),
+        permissions=m.wiring.engine,
+        idempotency=bind_to_writer(SqliteIdempotencyStore(m.kang), run),
+        invocations=bind_to_writer(m.stores.invocations, run),
+        audit=bind_to_writer(m.wiring.audit, run),
+        clock=m.clock,
+        new_id=m.new_id,
     )
 
 
@@ -720,10 +719,8 @@ async def serve(kang_home: Path, host: str = "127.0.0.1", port: int = 0) -> None
     and closing over `core.dispatcher` inside a `submit()` callable is safe
     from any thread — only calling a DB-touching method directly, outside a
     submission, would violate `check_same_thread`, and nothing here does.
-    Read-pool-routed query operations go through `query_routing.
-    _dispatch_query` instead of `dispatch()`'s single write-executor
-    submission — see that module's own docstring for what, and why
-    `system.health` is excluded.
+    Which executor each operation runs on is `query_routing._make_dispatch`'s
+    decision — see that module's own docstring.
 
     Runs the scheduler's boot catch-up (D014) before accepting requests,
     then keeps it live via `_tick_forever` (a supervised task, ADR-036 D2)
@@ -735,7 +732,9 @@ async def serve(kang_home: Path, host: str = "127.0.0.1", port: int = 0) -> None
     ADR-008 Part A2: a second live Core against the same `%KANG_HOME%`
     "detects the lock and exits/reports" — a one-line stderr message and a
     non-zero exit, never a raw traceback."""
-    write_executor = WriteExecutor(lambda: build_core(kang_home))
+    write_executor = WriteExecutor(
+        lambda: build_core(kang_home, run_on_writer=write_executor.run_blocking)
+    )
     read_pool = ReadPool(lambda: open_read_only_connection(kang_home / "kang.db"))
     try:
         core = await write_executor.start()
@@ -748,13 +747,8 @@ async def serve(kang_home: Path, host: str = "127.0.0.1", port: int = 0) -> None
     await write_executor.submit(_catch_up_if_scheduled)
     session = await write_executor.submit(lambda core: core.mint_first_party_session())
 
-    async def dispatch(request: ApiRequest) -> dict:
-        if request.operation in core.dispatcher.query_handler_names:
-            return await _dispatch_query(core, request, write_executor, read_pool)
-        return await write_executor.submit(
-            lambda core: core.dispatcher.dispatch(request)
-        )
-
+    model_lane = ModelLane()
+    dispatch = _make_dispatch(core, write_executor, read_pool, model_lane)
     app = await make_app(dispatch, host)
     runner = web.AppRunner(app)
     await runner.setup()
@@ -776,6 +770,7 @@ async def serve(kang_home: Path, host: str = "127.0.0.1", port: int = 0) -> None
         with contextlib.suppress(asyncio.CancelledError):
             await tick_task
         await runner.cleanup()
+        await model_lane.stop()  # before the writer it still needs
         await read_pool.stop()
         await write_executor.submit(lambda core: core.close())
         await write_executor.stop()

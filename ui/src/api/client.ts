@@ -56,6 +56,24 @@ export async function callOperation<TResult>(
   params: Record<string, unknown>,
   idempotencyKey?: string,
 ): Promise<TResult> {
+  return (await callOperationTraced<TResult>(operation, params, idempotencyKey)).result;
+}
+
+/** One result plus the correlation id that `explain.invocation` takes. */
+export interface TracedResult<TResult> {
+  result: TResult;
+  correlationId: string;
+}
+
+/**
+ * `callOperation`, keeping the envelope's `correlation_id` — for a caller
+ * that must offer a "why?" on the result (09_UI §11).
+ */
+export async function callOperationTraced<TResult>(
+  operation: string,
+  params: Record<string, unknown>,
+  idempotencyKey?: string,
+): Promise<TracedResult<TResult>> {
   const session = await getSession();
   const body: Record<string, unknown> = { operation, params };
   if (idempotencyKey !== undefined) {
@@ -73,7 +91,7 @@ export async function callOperation<TResult>(
   if (!envelope.ok) {
     throw new ApiError(envelope.error);
   }
-  return envelope.result;
+  return { result: envelope.result, correlationId: envelope.correlation_id };
 }
 
 /**

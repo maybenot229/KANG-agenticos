@@ -33,6 +33,7 @@ from kang.api.schemas.competition import (
     CompetitionListRequest,
     CompetitionListResponse,
 )
+from kang.api.schemas.digest import DigestGetRequest, DigestGetResponse
 from kang.api.schemas.goal import (
     GoalCreateRequest,
     GoalCreateResponse,
@@ -298,6 +299,17 @@ EXTRA_OPERATIONS: tuple[dict[str, Any], ...] = (
         schemas=OperationSchemas(
             request=InvocationListRequest, response=InvocationListResponse
         ),
+    ),
+    # digest.get (ADR-064): the dashboard's "What changed?" zone. Its own
+    # scope rather than `invocations.read` or a general event-log read: the
+    # digest exposes entity titles and counts, never an event payload.
+    _op(
+        "digest.get",
+        "query",
+        "digest.read",
+        False,
+        "List what is new or finished since the caller's marker.",
+        schemas=OperationSchemas(request=DigestGetRequest, response=DigestGetResponse),
     ),
     # project.create / project.list (ADR-013): the Projects domain's first
     # real operations, tracking only. Scope follows deadline.*'s exact

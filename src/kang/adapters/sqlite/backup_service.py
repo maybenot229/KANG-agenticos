@@ -352,7 +352,9 @@ class SqliteBackupService:
             ),
             (
                 "v_today_tasks",
-                lambda: SqliteTaskStore(snapshot_conn, self._clock).plannable(),
+                lambda: SqliteTaskStore(snapshot_conn, self._clock).plannable(
+                    self._clock.now().date().isoformat()
+                ),
             ),
         ):
             checked.append(name)

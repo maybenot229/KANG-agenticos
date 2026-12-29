@@ -61,8 +61,14 @@ from kang.api.schemas.task import (
     TaskCompleteResponse,
     TaskCreateRequest,
     TaskCreateResponse,
+    TaskDeferRequest,
+    TaskDeferResponse,
     TaskGetRequest,
     TaskGetResponse,
+    TaskListRequest,
+    TaskListResponse,
+    TaskUpdateRequest,
+    TaskUpdateResponse,
 )
 
 __all__ = ["COMMIT_MODES", "OperationChannel", "OperationSchemas", "OPERATIONS", "_op"]
@@ -227,6 +233,36 @@ OPERATIONS: tuple[dict[str, Any], ...] = (
         schemas=OperationSchemas(
             request=TaskCompleteRequest, response=TaskCompleteResponse
         ),
+    ),
+    # task.defer (ADR-059): FR-002's second verb, same scope as the entity's
+    # other writes.
+    _op(
+        "task.defer",
+        "command",
+        "task.write",
+        True,
+        "Set a task aside until a day (tomorrow if none is given).",
+        schemas=OperationSchemas(request=TaskDeferRequest, response=TaskDeferResponse),
+    ),
+    # task.update / task.list (ADR-060): FR-002's third verb, and the read
+    # that finds a task to edit, deferred ones included. Existing scopes.
+    _op(
+        "task.update",
+        "command",
+        "task.write",
+        True,
+        "Edit a task's title, priority, due date or notes.",
+        schemas=OperationSchemas(
+            request=TaskUpdateRequest, response=TaskUpdateResponse
+        ),
+    ),
+    _op(
+        "task.list",
+        "query",
+        "task.read",
+        False,
+        "List unfinished tasks, deferred ones included, last changed first.",
+        schemas=OperationSchemas(request=TaskListRequest, response=TaskListResponse),
     ),
     # Deadlines (M5). Scope names follow 05 §9's domain-verb vocabulary
     # (`deadlines.set`, `deadlines.mark_alerted`), not a new one. Neither is

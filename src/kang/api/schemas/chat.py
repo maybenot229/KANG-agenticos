@@ -35,7 +35,8 @@ class ChatSendRequest(BaseModel):
 
 class ChatSendResponse(BaseModel):
     """`chat.send` result. `degraded=True` means `reply` is the chat
-    agent's own declared degradation text (AGP-8), never an invented
+    agent's own declared degradation text (AGP-8), or the budget's
+    one-sentence refusal (ADR-061 D3), never an invented
     conversational reply — surfaced explicitly rather than left for the
     client to guess from prose alone (ADR-044 D2). `conversation_id` is
     always present — either freshly minted or the caller's own, echoed
