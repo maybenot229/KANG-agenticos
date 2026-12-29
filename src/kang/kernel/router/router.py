@@ -8,13 +8,14 @@ the Router doesn't know or care whether a call asked for structured
 output, only whether it succeeded or raised), 05_AGENTS §9 (`model.*`:
 "Via Model Router only... direct provider SDK access is architecturally
 absent from the runtime" — this class is the only door), AG-008 (every
-call logged to `model_call` — the ledger half; threshold enforcement is
-ADR-038 D4's own named, deferred gap, not implemented here), ADR-038 D4
+call logged to `model_call`, and caps enforced before each paid call by
+`BudgetGate` — ADR-061), ADR-038 D4
 (privacy-tier fail-closed, the circuit breaker's exact shape).
 """
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timedelta
 from typing import Callable, TypeVar
 
@@ -23,19 +24,24 @@ from pydantic import BaseModel
 from kang.domain.ports.clock import Clock
 from kang.domain.ports.model_call import ModelCall, ModelCallStore
 from kang.domain.ports.model_provider import (
+    BudgetRefused,
     EmbeddingResult,
     ModelProvider,
     ModelResult,
     NoProviderAvailable,
     ProviderRefused,
+    ProviderTimedOut,
     ProviderUnavailable,
     TaskSpec,
 )
 from kang.domain.ports.provider_config import ProviderEntry, ProvidersConfig
+from kang.kernel.router.budget import BudgetGate
 
 __all__ = ["Router"]
 
 _Result = TypeVar("_Result")
+
+_logger = logging.getLogger(__name__)
 
 
 class Router:
@@ -55,6 +61,7 @@ class Router:
         self._providers = providers
         self._calls = calls
         self._clock = clock
+        self._budget = BudgetGate(config, calls, clock)
         self._consecutive_failures: dict[str, int] = {}
         self._breaker_open_until: dict[str, datetime] = {}
 
@@ -70,9 +77,12 @@ class Router:
         or every candidate circuit-broken) — a candidate genuinely tried
         and refused propagates its own `ProviderUnavailable`/
         `ProviderRefused` instead, since "tried and failed" and "never
-        reachable to begin with" are different facts."""
+        reachable to begin with" are different facts. Raises
+        `BudgetRefused` when nothing was tried because the budget allows no
+        reachable candidate (ADR-061 D3)."""
         entry, result = self._run_chain(
             spec,
+            prompt,
             lambda provider, entry: provider.call(
                 spec, entry.model, prompt, response_schema
             ),
@@ -99,6 +109,7 @@ class Router:
             )
         entry, result = self._run_chain(
             spec,
+            "\n".join(texts),
             lambda provider, entry: provider.embed(spec, entry.model, texts),
             model,
         )
@@ -108,6 +119,7 @@ class Router:
     def _run_chain(
         self,
         spec: TaskSpec,
+        input_text: str,
         invoke: Callable[[ModelProvider, ProviderEntry], _Result],
         model: str | None = None,
     ) -> tuple[ProviderEntry, _Result]:
@@ -122,10 +134,17 @@ class Router:
             )
 
         last_error: ProviderUnavailable | None = None
+        budget_refusal: str | None = None
         for index, entry in enumerate(triable):
             provider = self._providers.get(entry.name)
             if provider is None:
                 continue  # configured in providers.toml, not wired at boot
+            refusal = self._budget.refusal(
+                spec, entry.model, provider.worst_case_cost_usd(entry.model, input_text)
+            )
+            if refusal is not None:
+                budget_refusal = refusal
+                continue  # a cheaper or local candidate may still serve
             has_next = any(
                 self._providers.get(e.name) is not None for e in triable[index + 1 :]
             )
@@ -134,7 +153,18 @@ class Router:
             except ProviderUnavailable as exc:
                 last_error = exc
                 self._record_failure(entry.name)
-                self._log(entry, spec, "fallback" if has_next else "error", 0, 0)
+                billed = exc.billed
+                outcome = "fallback" if has_next else "error"
+                if isinstance(exc, ProviderTimedOut):
+                    outcome = "timeout"
+                self._log(
+                    entry,
+                    spec,
+                    outcome,
+                    billed.tokens_in if billed is not None else 0,
+                    billed.tokens_out if billed is not None else 0,
+                    billed,
+                )
                 continue
             except ProviderRefused:
                 self._log(entry, spec, "error", 0, 0)
@@ -144,6 +174,12 @@ class Router:
 
         if last_error is not None:
             raise last_error
+        if budget_refusal is not None:
+            _logger.warning(
+                "model call refused by the budget",
+                extra={"task_class": spec.task_class, "reason": budget_refusal},
+            )
+            raise BudgetRefused(budget_refusal)
         raise NoProviderAvailable(
             f"no wired provider for task_class={spec.task_class!r} "
             f"privacy_tier={spec.privacy_tier!r}"

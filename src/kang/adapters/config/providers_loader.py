@@ -14,10 +14,12 @@ default-open "try any configured provider."
 
 from __future__ import annotations
 
+import math
 import tomllib
 from pathlib import Path
 from typing import Any
 
+from kang.domain.ports.model_provider import TASK_CLASSES
 from kang.domain.ports.provider_config import ProviderEntry, ProvidersConfig
 
 __all__ = ["ProvidersLoadError", "load_providers", "parse_providers"]
@@ -91,10 +93,10 @@ def parse_providers(toml_text: str) -> ProvidersConfig:
 
 
 def _parse_budget(budget: Any) -> tuple[float | None, dict[str, float]]:
-    """AG-008's config shape, parsed but not yet enforced (ADR-038 D4).
-    Absent `[budget]` is valid (no caps declared, matching this ADR's
-    own "not read or acted on yet" — a missing section is not itself a
-    fail-closed trigger the way a missing chain is)."""
+    """AG-008's caps (ADR-061 D4). Absent `[budget]` parses — local
+    providers still work — and the budget gate then allows no paid call. A
+    cap that could not limit anything (nan, inf, a negative number, a
+    misspelled task class) refuses the file instead of failing silently."""
     if not isinstance(budget, dict):
         raise ProvidersLoadError("providers.toml [budget] must be a table")
     monthly_raw = budget.get("monthly_cap_usd")
@@ -110,6 +112,19 @@ def _parse_budget(budget: Any) -> tuple[float | None, dict[str, float]]:
         raise ProvidersLoadError(
             "providers.toml [budget] fields must be numeric"
         ) from exc
+    caps = [*per_class_caps.values()]
+    if monthly_cap_usd is not None:
+        caps.append(monthly_cap_usd)
+    if not all(math.isfinite(cap) and cap >= 0 for cap in caps):
+        raise ProvidersLoadError(
+            "providers.toml [budget] caps must be finite and not negative"
+        )
+    unknown = sorted(set(per_class_caps) - set(TASK_CLASSES))
+    if unknown:
+        raise ProvidersLoadError(
+            f"providers.toml [budget.per_task_class_cap_usd] has unknown task "
+            f"classes: {unknown}"
+        )
     return monthly_cap_usd, per_class_caps
 
 

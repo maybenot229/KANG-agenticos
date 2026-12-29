@@ -47,14 +47,16 @@ def test_routes_to_the_single_configured_provider():
             latency_ms=42,
         )
     )
-    config = _config(routine=[ProviderEntry(name="anthropic", model="claude-haiku-4")])
+    config = _config(
+        routine=[ProviderEntry(name="anthropic", model="claude-haiku-5-5")]
+    )
     calls = FakeModelCallStore()
     router = Router(config, {"anthropic": provider}, calls, FakeClock())
 
     result = router.route(SPEC, "hello")
 
     assert result.text == "hi"
-    assert provider.calls == [(SPEC, "claude-haiku-4", "hello", None)]
+    assert provider.calls == [(SPEC, "claude-haiku-5-5", "hello", None)]
     assert len(calls.calls) == 1
     assert calls.calls[0].outcome == "ok"
     assert calls.calls[0].provider == "anthropic"
@@ -143,7 +145,9 @@ def test_private_tier_fails_closed_when_no_local_only_provider_is_configured():
     # — ADR-038 D4's own fail-closed behavior, the router MUST NOT use
     # the cloud entry for private-tier content.
     provider = FakeModelProvider()
-    config = _config(routine=[ProviderEntry(name="anthropic", model="claude-haiku-4")])
+    config = _config(
+        routine=[ProviderEntry(name="anthropic", model="claude-haiku-5-5")]
+    )
     calls = FakeModelCallStore()
     router = Router(config, {"anthropic": provider}, calls, FakeClock())
 
@@ -166,7 +170,7 @@ def test_private_tier_routes_to_a_local_only_provider_when_one_exists():
     )
     config = _config(
         routine=[
-            ProviderEntry(name="cloud", model="claude-haiku-4"),
+            ProviderEntry(name="cloud", model="claude-haiku-5-5"),
             ProviderEntry(name="local", model="llama3", local_only=True),
         ]
     )
